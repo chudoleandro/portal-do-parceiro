@@ -315,6 +315,14 @@ input[type=range]{width:100%;accent-color:var(--green);min-height:36px}
 .receipt .total{border-top:2px solid var(--line);margin-top:.5rem;padding-top:.7rem;font-size:1.12rem}
 .receipt .total b{font-family:"Sora",sans-serif;color:var(--green-d)}
 .receipt .note{font-size:.8rem;color:var(--muted);margin:.2rem 0 .4rem}
+.receipt .line.destaque{background:var(--green-soft);border-radius:10px;padding:.55rem .7rem;margin:.35rem -.2rem}
+.receipt .line.destaque span:first-child{color:var(--green-d);font-weight:800}
+.receipt .line.destaque b{color:var(--green-d);font-size:1.08rem}
+.aviso-sem-desconto{background:var(--amber-soft);border:2px solid #f59e0b;border-radius:12px;
+  padding:.85rem 1rem;margin:.7rem 0;font-weight:700;line-height:1.45}
+.aviso-sem-desconto b{font-weight:900}
+.excecao-minimo{background:var(--card);margin:.2rem 0 .7rem}
+.excecao-minimo small{display:block;color:var(--muted);font-weight:600;margin-top:.15rem}
 
 /* ---------- buscar cliente (balcão) ---------- */
 .search-big{position:relative}
@@ -654,7 +662,7 @@ var networkTotal = null;      /* null = não foi possível contar (regras) */
 var clients = [];             /* fichas carregadas (minha lista + busca), SEM cpf */
 var CLIENT_EXTRA = {};        /* extrato/lojas por cliente, carregado sob demanda */
 var myStore = null;           /* loja do lojista logado (lojas/{uid}) */
-var caixa = {clientId:null, itemId:null, variacaoId:null, adicionaisSel:[], usePoints:true, done:false, search:""};
+var caixa = {clientId:null, itemId:null, variacaoId:null, adicionaisSel:[], usePoints:true, usarAbaixoMinimo:false, done:false, search:""};
 var clientSearch = "";
 var busca = {query:"", selectedId:null, results:[], searching:false, searched:false, error:""};
 var movFilter = "todos";
@@ -851,7 +859,7 @@ async function sendReset(ev){
 }
 function regrasPadrao(){
   return {percentualPadrao:10, limitePorCompraPct:30, tetoMensal:600, tetoUsadoMes:0,
-          tetoMesRef:mesRefAtual(), validadeDias:90, saldoMinimo:5};
+          tetoMesRef:mesRefAtual(), validadeDias:90, saldoMinimo:0};
 }
 async function criarLoja(uid, nomeLoja, responsavel, email, nicho){
   var batch=writeBatch(db);
@@ -1154,7 +1162,7 @@ function mapLoja(uid, d){
       monthlyCap:r.tetoMensal!=null?r.tetoMensal:600,
       capUsed:r.tetoUsadoMes||0, tetoMesRef:r.tetoMesRef||mesRefAtual(),
       validityDays:r.validadeDias!=null?r.validadeDias:90,
-      minUse:r.saldoMinimo!=null?r.saldoMinimo:5
+      minUse:r.saldoMinimo!=null?r.saldoMinimo:0
     },
     catalog:[], clientIds:[], movements:[],
     kpis:{pointsMonth:0, salesMonth:0, revenueMonth:0, discountMonth:0},
@@ -1287,7 +1295,7 @@ async function entrarNoPortal(user){
     iniciarPresencaPortal(user);
     if(myStore && myStore.status!=="ativa"){ renderLojaSuspensa(); return; }
     currentView="dashboard";
-    caixa={clientId:null,itemId:null,variacaoId:null,adicionaisSel:[],usePoints:true,done:false,search:""};
+    caixa={clientId:null,itemId:null,variacaoId:null,adicionaisSel:[],usePoints:true,usarAbaixoMinimo:false,done:false,search:""};
     busca={query:"",selectedId:null,results:[],searching:false,searched:false,error:""};
     renderPortal();
     window.scrollTo(0,0);
@@ -2626,7 +2634,9 @@ function viewPontos(){
   +   '<p class="hint">Depois desse prazo, pontos não usados expiram.</p></div>'
   + '<div class="field"><label for="rMinUse">Saldo mínimo para usar (R$)</label>'
   +   '<input class="input" id="rMinUse" type="number" step="0.01" min="0" value="'+r.minUse+'">'
-  +   '<p class="hint">Cliente só usa pontos a partir desse saldo.</p></div></div>'
+  +   '<p class="hint"><b>0 = cliente usa qualquer valor</b> que tiver de saldo (recomendado). '
+  +     'Se colocar um valor, ex.: R$ 5,00, saldo menor que isso não abate na compra — '
+  +     'no caixa você ainda pode liberar caso a caso.</p></div></div>'
   + '<button class="btn block" type="button" id="rSaveBtn" onclick="saveRules()">Salvar regras</button>'
   +'</div><div class="section-gap">'
   + '<div class="card"><h3>Uso do teto neste mês</h3>'
@@ -3072,7 +3082,7 @@ async function goCaixaCliente(id,usePoints){
   try{
     if(store().clientIds.indexOf(id)<0) await vincularCliente(id);
   }catch(e){ toast(traduzErro(e)); return; }
-  caixa.clientId=id; caixa.usePoints=!!usePoints; caixa.done=false; caixa.search="";
+  caixa.clientId=id; caixa.usePoints=!!usePoints; caixa.usarAbaixoMinimo=false; caixa.done=false; caixa.search="";
   goView("caixa");
   toast(usePoints
     ? c.name.split(" ")[0]+" selecionado no caixa com os pontos ativados — escolha o item e confira o desconto."
@@ -3115,10 +3125,20 @@ function saleCalc(){
     : (!vs.length && item.estoque!=null && item.estoque<=0);
   var limiteCompra=cents(price*r.maxPctPerPurchase/100);
   var tetoRestante=capRemaining(s);
-  var desconto=0, motivo="";
-  if(!caixa.usePoints) motivo="Cliente escolheu guardar os pontos desta vez.";
-  else if(client.balance<r.minUse) motivo="Saldo abaixo do mínimo de "+money(r.minUse)+" para usar pontos nesta loja.";
-  else if(tetoRestante<=0) motivo="Seu teto mensal de desconto já foi atingido — pontos voltam a valer no mês que vem.";
+  var desconto=0, motivo="", motivoCodigo="";
+  var abaixoMinimo=caixa.usePoints && client.balance>0 && client.balance<r.minUse;
+  var excecaoMinimo=abaixoMinimo && caixa.usarAbaixoMinimo===true;
+  if(!caixa.usePoints){ motivoCodigo="toggle";
+    motivo="O uso de pontos está desligado nesta venda (o cliente guardou o saldo)."; }
+  else if(client.balance<=0){ motivoCodigo="sem-saldo";
+    motivo="O cliente ainda não tem saldo de pontos para usar."; }
+  else if(abaixoMinimo && !excecaoMinimo){ motivoCodigo="minimo";
+    motivo="O saldo de "+money(client.balance)+" está abaixo do saldo mínimo de "+money(r.minUse)
+      +" que você configurou em Pontos e limites."; }
+  else if(tetoRestante<=0){ motivoCodigo="teto";
+    motivo="Seu teto mensal de desconto já foi atingido — pontos voltam a valer no mês que vem."; }
+  else if(limiteCompra<=0){ motivoCodigo="limite";
+    motivo="Seu limite de desconto por compra está em 0% em Pontos e limites."; }
   else desconto=cents(Math.min(client.balance,limiteCompra,tetoRestante));
   var pagar=cents(price-desconto);
   var novos=cents(pagar*pct/100);
@@ -3128,7 +3148,9 @@ function saleCalc(){
           adicionais:adicionais,totalAdicionais:totalAdicionais,base:base,
           faltaVariacao:faltaVariacao,esgotado:esgotado,pct:pct,
           price:price,limiteCompra:limiteCompra,tetoRestante:tetoRestante,
-          desconto:desconto,motivo:motivo,pagar:pagar,novos:novos,saldoFinal:saldoFinal};
+          desconto:desconto,motivo:motivo,motivoCodigo:motivoCodigo,
+          abaixoMinimo:abaixoMinimo,excecaoMinimo:excecaoMinimo,minUse:r.minUse,
+          pagar:pagar,novos:novos,saldoFinal:saldoFinal};
 }
 function viewCaixa(){
   var s=store();
@@ -3203,15 +3225,32 @@ function viewCaixa(){
           return '<div class="line"><span>+ '+esc(a.nome)+'</span><b>'+money(a.preco)+'</b></div>'; }).join("")
       +(calc.adicionais.length?'<div class="line"><span>Total da compra</span><b>'+money(calc.price)+'</b></div>':"")
       +(calc.esgotado?'<p class="note" style="color:var(--red);font-weight:800">Item esgotado — venda bloqueada até repor o estoque no catálogo.</p>':"")
-      +'<div class="line"><span>Saldo de pontos de '+esc(calc.client.name.split(" ")[0])+'</span><b>'+money(calc.client.balance)+'</b></div>'
-      +'<div class="line"><span>Limite por compra ('+r.maxPctPerPurchase+'% de '+money(calc.price)+')</span><b>'+money(calc.limiteCompra)+'</b></div>'
-      +'<div class="line"><span>Seu teto mensal restante</span><b>'+money(calc.tetoRestante)+'</b></div>'
-      +(calc.motivo?'<p class="note">'+esc(calc.motivo)+'</p>':"")
-      +'<div class="line"><span>Desconto usando pontos</span><b>− '+money(calc.desconto)+'</b></div>'
+      +'<div class="line"><span>Saldo atual de '+esc(calc.client.name.split(" ")[0])+'</span><b>'+money(calc.client.balance)+'</b></div>'
+      +(calc.desconto<=0 && calc.motivo && calc.motivoCodigo!=="sem-saldo"
+          ? '<div class="aviso-sem-desconto" role="alert">⚠️ <b>Sem desconto nesta venda.</b> '
+            +esc(calc.motivo)+' <b>O saldo de '+money(calc.client.balance)
+            +' do cliente NÃO será abatido nesta compra</b> — ele só ganha os pontos novos.</div>'
+          : "")
+      +(calc.motivoCodigo==="sem-saldo"
+          ? '<p class="note">'+esc(calc.motivo)+' Nesta compra ele só ganha pontos novos.</p>' : "")
+      +(calc.abaixoMinimo
+          ? '<label class="check-row excecao-minimo"><input type="checkbox" id="usarAbaixoMinimo" '
+            +(caixa.usarAbaixoMinimo?"checked":"")
+            +' onchange="caixa.usarAbaixoMinimo=this.checked;caixa.done=false;renderPortal()">'
+            +'<span class="grow">Usar os pontos mesmo abaixo do mínimo nesta venda'
+            +'<small>Libera os '+money(calc.client.balance)+' de saldo só nesta compra, respeitando seu limite por compra e o teto do mês. '
+            +'Sua regra de saldo mínimo de '+money(calc.minUse)+' continua valendo nas próximas — para mudar de vez, ajuste em Pontos e limites.</small></span></label>'
+          : "")
+      +(calc.excecaoMinimo && calc.desconto>0
+          ? '<p class="note" style="color:var(--green-d);font-weight:800">✓ Exceção ativada: os pontos serão usados mesmo abaixo do mínimo, só nesta venda.</p>' : "")
+      +'<div class="line'+(calc.desconto>0?" destaque":"")+'"><span>Desconto usando pontos</span><b>− '+money(calc.desconto)+'</b></div>'
       +'<div class="line total"><span>Valor a pagar</span><b>'+money(calc.pagar)+'</b></div>'
       +'<div class="line"><span>Pontos novos ('+calc.pct+'% sobre '+money(calc.pagar)+')</span><b>+ '+money(calc.novos)+'</b></div>'
       +'<div class="line"><span>Saldo final do cliente</span><b>'+money(calc.saldoFinal)+'</b></div>'
-      +'<p class="note">Conta: desconto é o menor valor entre saldo, limite por compra e teto restante. '
+      +'<p class="note">Conta: '+money(calc.client.balance)+' de saldo − '+money(calc.desconto)
+      +' de desconto + '+money(calc.novos)+' de pontos novos = '+money(calc.saldoFinal)+'. '
+      +'Desconto é o menor valor entre saldo, limite por compra ('+r.maxPctPerPurchase+'% = '+money(calc.limiteCompra)
+      +') e teto mensal restante ('+money(calc.tetoRestante)+'). '
       +'Pontos novos incidem sobre o valor efetivamente pago e valem por '+r.validityDays+' dias.</p></div>';
   }
   var podeConfirmar=calc&&!calc.faltaVariacao&&!calc.esgotado;
@@ -3232,7 +3271,11 @@ function viewCaixa(){
   + receipt
   + (caixa.done
       ? '<div class="alert ok" style="margin:1rem 0 0">Venda registrada no sistema! Saldo do cliente, teto do mês e relatórios já foram atualizados — o cliente já vê o novo saldo no Shopping. Selecione outro item ou cliente para a próxima venda.</div>'
-      : '<button class="btn block" style="margin-top:1rem" id="confirmSaleBtn" '+(podeConfirmar?"":"disabled")+' onclick="confirmSale()">Confirmar venda'+(podeConfirmar?" de "+money(calc.pagar):"")+'</button>')
+      : '<button class="btn block" style="margin-top:1rem" id="confirmSaleBtn" '+(podeConfirmar?"":"disabled")+' onclick="confirmSale()">'
+        +(!podeConfirmar ? "Confirmar venda"
+          : calc.desconto>0 ? "Confirmar venda de "+money(calc.pagar)+" (usando "+money(calc.desconto)+" em pontos)"
+          : "Confirmar venda sem desconto")
+        +'</button>')
   +'</div></div>';
 }
 function refreshCaixa(){
@@ -3241,7 +3284,7 @@ function refreshCaixa(){
   var el=document.getElementById("caixaSearch");
   el.focus(); try{ el.setSelectionRange(pos,pos); }catch(e){}
 }
-function pickClient(id){ caixa.clientId=id; caixa.done=false; renderPortal(); }
+function pickClient(id){ caixa.clientId=id; caixa.usarAbaixoMinimo=false; caixa.done=false; renderPortal(); }
 function pickItem(id){
   caixa.itemId=id; caixa.variacaoId=null; caixa.adicionaisSel=[]; caixa.done=false; renderPortal();
 }
@@ -3259,6 +3302,7 @@ async function confirmSale(){
   hideEl("caixaError");
   var btn=document.getElementById("confirmSaleBtn"); if(btn) btn.disabled=true;
   var uid=currentUser.uid, clienteId=calc.client.id, itemId=calc.item.id, usar=caixa.usePoints;
+  var usarAbaixoMinimo=caixa.usarAbaixoMinimo===true;
   var variacaoId=caixa.variacaoId, adicionaisIdx=(caixa.adicionaisSel||[]).slice();
   var resultado=null;
   try{
@@ -3310,7 +3354,10 @@ async function confirmSale(){
       var tetoRestante=Math.max(0,cents((Number(regras.tetoMensal)||0)-tetoUsado));
       var limiteCompra=cents(preco*(Number(regras.limitePorCompraPct)||0)/100);
       var desconto=0;
-      if(usar && saldo>=(Number(regras.saldoMinimo)||0))
+      var saldoMinimo=Number(regras.saldoMinimo)||0;
+      /* exceção consciente do lojista no caixa: usa mesmo abaixo do mínimo,
+         ainda respeitando limite por compra e teto mensal restantes */
+      if(usar && (usarAbaixoMinimo || saldo>=saldoMinimo))
         desconto=cents(Math.min(saldo,limiteCompra,tetoRestante));
       var valorPago=cents(preco-desconto);
       var pontosGanhos=cents(valorPago*pct/100);
@@ -3321,10 +3368,12 @@ async function confirmSale(){
       tx.set(vendaRef,{clienteId:clienteId, clienteNome:cliente.nome||"", itemId:itemId,
         itemNome:item.nome||"", variacaoNome:variacaoNome, adicionais:adicionais,
         preco:preco, descontoUsado:desconto, valorPago:valorPago,
+        usouAbaixoDoMinimo:desconto>0 && saldo<saldoMinimo,
         pontosGanhos:pontosGanhos, criadoEm:serverTimestamp()});
       tx.set(extratoRef,{tipo:"compra", lojaId:uid, lojaNome:loja.nome||"", itemNome:item.nome||"",
         variacaoNome:variacaoNome, adicionais:adicionais,
         valorCompra:preco, descontoUsado:desconto, pontosGanhos:pontosGanhos,
+        usouAbaixoDoMinimo:desconto>0 && saldo<saldoMinimo,
         saldoApos:saldoApos, criadoEm:serverTimestamp()});
       if(baixaEstoque) tx.update(itemRef, baixaEstoque);
       tx.update(clienteRef,{saldoPontos:saldoApos,
@@ -3380,7 +3429,10 @@ function viewRelatorios(){
   +'<div class="card" style="margin-bottom:1.1rem"><h3>Teto mensal de desconto</h3>'
   + '<div class="bar-meter"><i class="'+(capPct>=80?"hot":"")+'" style="width:'+capPct+'%"></i></div>'
   + '<p class="small muted" style="margin:.6rem 0 0">Restam <b>'+money(capRemaining(s))+'</b> para conceder neste mês, '
-  + 'com limite de <b>'+r.maxPctPerPurchase+'%</b> por compra e saldo mínimo de <b>'+money(r.minUse)+'</b> para o cliente usar pontos.</p></div>'
+  + 'com limite de <b>'+r.maxPctPerPurchase+'%</b> por compra e '
+  + (r.minUse>0 ? 'saldo mínimo de <b>'+money(r.minUse)+'</b> para o cliente usar pontos.'
+                : '<b>sem saldo mínimo</b> — o cliente usa qualquer valor de pontos.')
+  + '</p></div>'
   +'<div class="card"><h3>Movimentações recentes</h3><div class="filter-row">'+filters+'</div>'
   + (movs.length? movs.map(movRow).join("")
       : s.movements.length? '<p class="muted">Nenhuma movimentação neste filtro.</p>'
