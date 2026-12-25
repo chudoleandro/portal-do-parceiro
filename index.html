@@ -97,6 +97,19 @@ textarea.input{min-height:84px;resize:vertical}
 .switch input:checked + .track{background:var(--green)}
 .switch input:checked + .track::after{left:25px}
 input[type=range]{width:100%;accent-color:var(--green);min-height:36px}
+.horarios-box{border:1.5px solid var(--line);border-radius:14px;padding:.9rem;margin-bottom:.9rem}
+.horarios-atalhos{display:flex;flex-wrap:wrap;gap:.45rem;margin:.55rem 0 .8rem}
+.horarios-atalhos .btn{min-height:34px;padding:.35rem .7rem;font-size:.8rem}
+.horario-dia{display:grid;grid-template-columns:86px 52px repeat(4,minmax(0,1fr));gap:.45rem;align-items:end;padding:.55rem 0;border-top:1px solid var(--line)}
+.horario-dia:first-of-type{border-top:0}
+.horario-dia .dia-nome{font-weight:800;font-size:.9rem;padding-bottom:.55rem}
+.horario-dia label{font-size:.68rem;font-weight:800;color:var(--muted);display:block;margin-bottom:.2rem;text-transform:uppercase;letter-spacing:.03em}
+.horario-dia .input{min-height:40px;padding:.4rem .5rem;font-size:.9rem}
+.horario-dia.fechado .tempos{opacity:.38}
+@media(max-width:640px){.horario-dia{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.horario-dia .dia-nome{grid-column:1;padding-bottom:0;align-self:center}
+.horario-dia .switch{grid-column:2;justify-self:end}
+.horario-dia .tempos{min-width:0}.horario-dia .input{min-width:0;padding:.4rem .35rem}}
 
 /* ---------- login ---------- */
 .login-wrap{min-height:100dvh;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr)}
@@ -993,6 +1006,105 @@ function itemResumoNicho(it){
   return p.join(" • ");
 }
 
+
+/* ---------- Horários de funcionamento (estruturado) ----------
+   lojas/{uid}.horarios = {seg:{aberto,abre,fecha,pausaInicio,pausaFim},...}
+   fecha menor que abre = vira a madrugada (fecha no dia seguinte).
+   Sem horários estruturados, nenhum status é inventado. */
+var DIAS_HORARIO=[
+  {chave:"seg",curto:"Seg",nome:"segunda"},{chave:"ter",curto:"Ter",nome:"terça"},
+  {chave:"qua",curto:"Qua",nome:"quarta"},{chave:"qui",curto:"Qui",nome:"quinta"},
+  {chave:"sex",curto:"Sex",nome:"sexta"},{chave:"sab",curto:"Sáb",nome:"sábado"},
+  {chave:"dom",curto:"Dom",nome:"domingo"}];
+function horaValida(v){ return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v||"")); }
+function minutosHora(v){ var p=String(v).split(":"); return Number(p[0])*60+Number(p[1]); }
+function fmtHoraMin(m){ m=((m%1440)+1440)%1440; return String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0"); }
+function normalizarHorarios(h){
+  if(!h||typeof h!=="object") return null;
+  var out={}, algum=false;
+  DIAS_HORARIO.forEach(function(d){
+    var dia=h[d.chave];
+    if(dia&&typeof dia==="object"){
+      algum=true;
+      out[d.chave]={aberto:dia.aberto===true,
+        abre:horaValida(dia.abre)?dia.abre:"", fecha:horaValida(dia.fecha)?dia.fecha:"",
+        pausaInicio:horaValida(dia.pausaInicio)?dia.pausaInicio:"",
+        pausaFim:horaValida(dia.pausaFim)?dia.pausaFim:""};
+    }else out[d.chave]={aberto:false,abre:"",fecha:"",pausaInicio:"",pausaFim:""};
+  });
+  return algum?out:null;
+}
+function resumoHorarios(h){
+  h=normalizarHorarios(h); if(!h) return "";
+  var grupos=[];
+  DIAS_HORARIO.forEach(function(d,i){
+    var dia=h[d.chave];
+    if(!dia.aberto||!dia.abre||!dia.fecha) return;
+    var texto=dia.abre+"–"+dia.fecha
+      +((dia.pausaInicio&&dia.pausaFim)?" (pausa "+dia.pausaInicio+"–"+dia.pausaFim+")":"");
+    var ultimo=grupos[grupos.length-1];
+    if(ultimo&&ultimo.texto===texto&&ultimo.fim===i-1){ ultimo.fim=i; }
+    else grupos.push({inicio:i,fim:i,texto:texto});
+  });
+  if(!grupos.length) return "Fechada todos os dias";
+  return grupos.map(function(g){
+    var dias=g.inicio===g.fim?DIAS_HORARIO[g.inicio].curto
+      :DIAS_HORARIO[g.inicio].curto+" a "+DIAS_HORARIO[g.fim].curto;
+    return dias+" "+g.texto;
+  }).join(" · ");
+}
+function agoraPartesSP(agora){
+  agora=agora||new Date();
+  try{
+    var partes=new Intl.DateTimeFormat("en-US",{timeZone:"America/Sao_Paulo",
+      weekday:"short",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(agora);
+    var mapa={}; partes.forEach(function(p){ mapa[p.type]=p.value; });
+    var dias={Mon:0,Tue:1,Wed:2,Thu:3,Fri:4,Sat:5,Sun:6};
+    return {dia:dias[mapa.weekday], minutos:(Number(mapa.hour)%24)*60+Number(mapa.minute)};
+  }catch(e){
+    return {dia:(agora.getDay()+6)%7, minutos:agora.getHours()*60+agora.getMinutes()};
+  }
+}
+function statusHorarios(h, agora){
+  h=normalizarHorarios(h); if(!h) return null;
+  var agoraP=agoraPartesSP(agora), hoje=agoraP.dia, agoraMin=agoraP.minutos;
+  var intervalos=[];
+  for(var offset=-1;offset<=8;offset++){
+    var idx=((hoje+offset)%7+7)%7, dia=h[DIAS_HORARIO[idx].chave];
+    if(!dia.aberto||!dia.abre||!dia.fecha||dia.abre===dia.fecha) continue;
+    var abre=minutosHora(dia.abre), fecha=minutosHora(dia.fecha);
+    var inicio=offset*1440+abre, fim=offset*1440+fecha+(fecha<abre?1440:0);
+    var pausa=null;
+    if(dia.pausaInicio&&dia.pausaFim&&dia.pausaInicio<dia.pausaFim){
+      var pi=minutosHora(dia.pausaInicio), pf=minutosHora(dia.pausaFim);
+      if(fecha<abre&&pi<abre){ pi+=1440; pf+=1440; }
+      pausa={inicio:offset*1440+pi, fim:offset*1440+pf};
+      if(!(pausa.inicio>inicio&&pausa.fim<fim)) pausa=null;
+    }
+    intervalos.push({inicio:inicio,fim:fim,pausa:pausa,offset:offset,idx:idx});
+  }
+  for(var i=0;i<intervalos.length;i++){
+    var iv=intervalos[i];
+    if(agoraMin>=iv.inicio&&agoraMin<iv.fim){
+      if(iv.pausa&&agoraMin>=iv.pausa.inicio&&agoraMin<iv.pausa.fim)
+        return {aberta:false, rotulo:"Fechada · reabre às "+fmtHoraMin(iv.pausa.fim)};
+      return {aberta:true, rotulo:"Aberta agora · fecha às "+fmtHoraMin(iv.fim)};
+    }
+  }
+  var proximo=null;
+  intervalos.forEach(function(iv){
+    [iv.inicio, iv.pausa?iv.pausa.fim:null].forEach(function(t){
+      if(t!=null&&t>agoraMin&&(proximo==null||t<proximo)) proximo=t;
+    });
+  });
+  if(proximo==null) return {aberta:false, rotulo:"Fechada"};
+  var diasAte=Math.floor(proximo/1440), quando;
+  if(diasAte<=0) quando="hoje";
+  else if(diasAte===1) quando="amanhã";
+  else quando=DIAS_HORARIO[((hoje+diasAte)%7+7)%7].nome;
+  return {aberta:false, rotulo:"Fechada · abre "+quando+" às "+fmtHoraMin(proximo)};
+}
+
 /* ================= carregamento dos dados reais ================= */
 function mapLoja(uid, d){
   var r=d.regras||{};
@@ -1002,7 +1114,7 @@ function mapLoja(uid, d){
     profissionaisLoja:Array.isArray(d.profissionaisLoja)?d.profissionaisLoja:[],
     fazEntrega:d.fazEntrega===true, retirada:d.retirada!==false,
     taxaEntrega:Number(d.taxaEntrega)||0, cover:d.fotoCapaUrl||"",
-    desc:d.descricao||"", address:d.endereco||"", hours:d.horario||"",
+    desc:d.descricao||"", address:d.endereco||"", hours:d.horario||"", horarios:normalizarHorarios(d.horarios),
     phone:d.telefone||"", whatsapp:d.whatsapp||"", shoppingLink:d.linkShopping||"", open:d.aberto!==false,
     rules:{
       defaultPct:r.percentualPadrao!=null?r.percentualPadrao:10,
@@ -1576,7 +1688,8 @@ var NAV=[
 ];
 function sideStoreHtml(s){
   var photo=s.cover?'<img src="'+esc(s.cover)+'" alt="">':'<span class="img-ph">'+esc(initials(s.name||"Minha Loja"))+'</span>';
-  var sub=(s.category?esc(s.category)+' • ':'')+(s.open?"Aberta agora":"Fechada");
+  var st=statusHorarios(s.horarios);
+  var sub=(s.category?esc(s.category)+' • ':'')+(st?st.rotulo:"horário não definido");
   return photo+'<div><b>'+esc(s.name)+'</b><span>'+sub+'</span></div>';
 }
 function renderPortal(){
@@ -1642,7 +1755,7 @@ function previewHtml(s){
   var html='<div class="preview-shell"><p class="tiny muted" style="margin:0 0 .6rem;font-weight:800;text-transform:uppercase;letter-spacing:.06em">Como o cliente vê no Shopping de Pontos</p>'
     +'<div class="preview-phone">'+cover
     +'<div class="preview-body"><div class="head-row" style="align-items:center"><h4>'+esc(s.name)+'</h4>'
-    +(s.open?'<span class="badge">Aberta agora</span>':'<span class="badge red">Fechada</span>')+'</div>'
+    +(function(){var st=statusHorarios(s.horarios);return st?'<span class="badge'+(st.aberta?'':' red')+'">'+esc(st.rotulo)+'</span>':'';})()+'</div>'
     +(meta.length?'<div class="preview-meta">'+meta.join("")+'</div>'
                  :'<div class="preview-meta"><span>Categoria, horário, endereço e WhatsApp aparecem aqui quando você preencher a vitrine.</span></div>')
     +(s.desc?'<p class="small" style="margin:.4rem 0 .2rem">'+esc(s.desc)+'</p>'
@@ -1741,7 +1854,91 @@ function camposVitrineNichoHtml(nicho, fonte){
   };
   return dicas[nicho]?'<p class="hint" style="margin:-.2rem 0 1rem">'+dicas[nicho]+'</p>':"";
 }
+
+var horariosTocados=false;
+function horariosEditorHtml(s){
+  var h=normalizarHorarios(s.horarios);
+  var aviso=(!h&&s.hours)
+    ? '<div class="alert warn">Você tinha o horário em texto: “'+esc(s.hours)+'”. Preencha os horários por dia abaixo para o Shopping mostrar aberta/fechada pelo relógio. Enquanto não preencher, o cliente vê só esse texto, sem selo de aberta/fechada.</div>'
+    : (!h?'<div class="alert warn">Preencha os horários por dia para o Shopping mostrar aberta/fechada pelo relógio. Sem isso, nenhum selo de aberta/fechada aparece para o cliente.</div>':"");
+  var linhas=DIAS_HORARIO.map(function(d){
+    var dia=h?h[d.chave]:{aberto:false,abre:"",fecha:"",pausaInicio:"",pausaFim:""};
+    var dis=dia.aberto?"":" disabled";
+    function campo(classe,rotulo,valor,extra){
+      return '<div class="tempos '+(extra||"")+'"><label>'+rotulo+'</label>'
+        +'<input class="input '+classe+'" type="time" value="'+esc(valor)+'"'+dis+' aria-label="'+rotulo+' de '+d.nome+'"></div>';
+    }
+    return '<div class="horario-dia'+(dia.aberto?"":" fechado")+'" data-dia="'+d.chave+'">'
+      +'<div class="dia-nome">'+d.nome.charAt(0).toUpperCase()+d.nome.slice(1)+'</div>'
+      +'<label class="switch" title="Aberto neste dia"><input type="checkbox" class="hAberto" '+(dia.aberto?"checked":"")+' aria-label="Aberto na '+d.nome+'"><span class="track"></span></label>'
+      +campo("hAbre","Abre",dia.abre)+campo("hFecha","Fecha",dia.fecha)
+      +campo("hPausaInicio","Pausa início",dia.pausaInicio,"pausa")+campo("hPausaFim","Pausa fim",dia.pausaFim,"pausa")
+      +'</div>';
+  }).join("");
+  return '<div class="field"><label>Horários de funcionamento por dia</label>'
+    +'<div class="horarios-box" id="horariosBox">'+aviso
+    +'<p class="hint" style="margin:0">Marque os dias abertos e os horários. Fechar depois da meia-noite: informe o horário da madrugada (ex.: abre 18:00, fecha 02:00). Pausa de almoço é opcional.</p>'
+    +'<div class="horarios-atalhos">'
+    +'<button type="button" class="btn ghost sm" onclick="aplicarHorarioSegSex()">Aplicar segunda para seg–sex</button>'
+    +'<button type="button" class="btn ghost sm" onclick="copiarHorarioParaSabado()">Copiar segunda para sábado</button>'
+    +'<button type="button" class="btn ghost sm" onclick="fecharHorarioDomingo()">Domingo fechado</button>'
+    +'</div>'+linhas
+    +'<p class="hint" id="horariosResumo" style="margin:.7rem 0 0"></p>'
+    +'</div></div>';
+}
+function lerHorariosEditor(){
+  var box=document.getElementById("horariosBox");
+  if(!box) return store().horarios||null;
+  if(!horariosTocados&&!store().horarios) return null;
+  var out={};
+  box.querySelectorAll(".horario-dia").forEach(function(row){
+    out[row.getAttribute("data-dia")]={aberto:row.querySelector(".hAberto").checked,
+      abre:row.querySelector(".hAbre").value, fecha:row.querySelector(".hFecha").value,
+      pausaInicio:row.querySelector(".hPausaInicio").value, pausaFim:row.querySelector(".hPausaFim").value};
+  });
+  return normalizarHorarios(out);
+}
+function validarHorarios(h){
+  if(!h) return "";
+  for(var i=0;i<DIAS_HORARIO.length;i++){
+    var d=DIAS_HORARIO[i], dia=h[d.chave];
+    if(!dia.aberto) continue;
+    if(!dia.abre||!dia.fecha) return "Informe abre e fecha de "+d.nome+", ou desmarque o dia.";
+    if(dia.abre===dia.fecha) return "Em "+d.nome+", abre e fecha estão iguais. Para funcionar o dia todo, use 00:00 às 23:59.";
+    if(!!dia.pausaInicio!==!!dia.pausaFim) return "Em "+d.nome+", preencha início e fim da pausa, ou deixe os dois vazios.";
+    if(dia.pausaInicio&&dia.pausaInicio>=dia.pausaFim) return "Em "+d.nome+", o fim da pausa precisa ser depois do início.";
+  }
+  return "";
+}
+function atualizarResumoHorarios(){
+  var el=document.getElementById("horariosResumo"); if(!el) return;
+  var h=lerHorariosEditor(), erro=validarHorarios(h);
+  if(erro){ el.textContent="⚠ "+erro; return; }
+  if(!h){ el.textContent="Horários por dia ainda não preenchidos."; return; }
+  var st=statusHorarios(h);
+  el.innerHTML="Resumo para o cliente: <b>"+esc(resumoHorarios(h))+"</b>"
+    +(st?"<br>Agora, pelo relógio: <b>"+esc(st.rotulo)+"</b>":"");
+}
+function linhaHorario(chave){ return document.querySelector('.horario-dia[data-dia="'+chave+'"]'); }
+function copiarLinhaHorario(origem,destino){
+  var o=linhaHorario(origem), d=linhaHorario(destino); if(!o||!d) return;
+  d.querySelector(".hAberto").checked=o.querySelector(".hAberto").checked;
+  [".hAbre",".hFecha",".hPausaInicio",".hPausaFim"].forEach(function(sel){
+    d.querySelector(sel).value=o.querySelector(sel).value; });
+  sincronizarLinhaHorario(d);
+}
+function sincronizarLinhaHorario(row){
+  var aberto=row.querySelector(".hAberto").checked;
+  row.classList.toggle("fechado",!aberto);
+  row.querySelectorAll('input[type="time"]').forEach(function(i){ i.disabled=!aberto; });
+}
+function aposAtalhoHorario(){ horariosTocados=true; atualizarResumoHorarios(); applyVitrinePreview(); }
+function aplicarHorarioSegSex(){ ["ter","qua","qui","sex"].forEach(function(c){ copiarLinhaHorario("seg",c); }); aposAtalhoHorario(); }
+function copiarHorarioParaSabado(){ copiarLinhaHorario("seg","sab"); aposAtalhoHorario(); }
+function fecharHorarioDomingo(){ var r=linhaHorario("dom"); if(r){ r.querySelector(".hAberto").checked=false; sincronizarLinhaHorario(r);} aposAtalhoHorario(); }
+
 function viewVitrine(){
+  horariosTocados=false;
   var s=store(), nicho=nichoAtual(s);
   return head("Minha vitrine","É assim que sua loja aparece no Shopping. Edite, salve e veja a prévia com os dados salvos.")
   +avisoNichoHtml(false)
@@ -1758,15 +1955,14 @@ function viewVitrine(){
   + '<div class="field"><label for="vWhatsapp">WhatsApp</label><input class="input" id="vWhatsapp" value="'+esc(s.whatsapp)+'" placeholder="(19) 99999-9999" oninput="maskPhoneInput(this)">'
   +   '<p class="hint">É o número que o cliente usa para falar com a loja no Shopping.</p></div>'
   + '<div class="field"><label for="vDesc">Descrição</label><textarea class="input" id="vDesc" placeholder="Conte o que sua loja faz, em uma ou duas frases. É o texto que o cliente lê no Shopping.">'+esc(s.desc)+'</textarea></div>'
-  + '<div class="grid2"><div class="field"><label for="vAddress">Endereço</label><input class="input" id="vAddress" value="'+esc(s.address)+'" placeholder="Rua, número – bairro, cidade/UF"></div>'
-  + '<div class="field"><label for="vHours">Horário de funcionamento</label><input class="input" id="vHours" value="'+esc(s.hours)+'" placeholder="Ex.: Seg a Sáb • 09h às 19h"></div></div>'
+  + '<div class="field"><label for="vAddress">Endereço</label><input class="input" id="vAddress" value="'+esc(s.address)+'" placeholder="Rua, número – bairro, cidade/UF"></div>'
+  + horariosEditorHtml(s)
   + '<div class="field"><label>Foto de capa da loja</label>'
   +   '<div id="vCoverError" class="alert error hidden"></div>'
   +   '<div id="vCoverBox">'+coverUploadHtml(s)+'</div>'
   +   '<input class="sr-only" type="file" id="vCoverFile" aria-label="Enviar foto de capa da loja" accept="image/jpeg,image/png,image/webp" onchange="handleCoverUpload(this)">'
   +   '<p class="hint">Toque em “Enviar imagem” e escolha a foto do celular ou do computador — sem precisar de link. JPG, PNG ou WebP, até 5 MB. A foto é comprimida no aparelho, salva no banco e aparece no Shopping.</p></div>'
-  + '<div class="toggle-row" style="margin-bottom:1rem"><div><b>Loja aberta agora</b><br><span class="small muted">Desligue quando fechar: o cliente vê “Fechada” no Shopping.</span></div>'
-  +   '<label class="switch"><input type="checkbox" id="vOpen" '+(s.open?"checked":"")+'><span class="track"></span></label></div>'
+  + '<p class="hint" style="margin:0 0 1rem">O selo de aberta/fechada no Shopping segue os horários acima, pelo relógio — não precisa ligar e desligar na mão.</p>'
   + '<button class="btn block" type="button" id="vSaveBtn" onclick="saveVitrine()">Salvar vitrine no Shopping</button>'
   +'</div><div class="sticky" id="vitrinePreview">'+previewHtml(s)+'</div></div>';
 }
@@ -1777,11 +1973,18 @@ function bindNichoCampos(){
   });
 }
 function bindVitrine(){
-  ["vName","vCategory","vPhone","vWhatsapp","vDesc","vAddress","vHours"].forEach(function(id){
+  ["vName","vCategory","vPhone","vWhatsapp","vDesc","vAddress"].forEach(function(id){
     document.getElementById(id).addEventListener("input",applyVitrinePreview);
     document.getElementById(id).addEventListener("change",applyVitrinePreview);
   });
-  document.getElementById("vOpen").addEventListener("change",applyVitrinePreview);
+  var box=document.getElementById("horariosBox");
+  if(box) box.addEventListener("change",function(ev){
+    horariosTocados=true;
+    var row=ev.target.closest?ev.target.closest(".horario-dia"):null;
+    if(row) sincronizarLinhaHorario(row);
+    atualizarResumoHorarios(); applyVitrinePreview();
+  });
+  atualizarResumoHorarios();
   bindNichoCampos();
 }
 function lerCamposNichoAtual(){
@@ -1813,6 +2016,7 @@ function onNichoVitrineChange(){
 }
 function vitrineDraft(){
   var s=store(), cat=document.getElementById("vCategory").value;
+  var horarios=lerHorariosEditor(), st=statusHorarios(horarios);
   return Object.assign({
     name:document.getElementById("vName").value.trim()||s.name,
     category:cat, nicho:cat,
@@ -1820,8 +2024,9 @@ function vitrineDraft(){
     whatsapp:document.getElementById("vWhatsapp").value.trim(),
     desc:document.getElementById("vDesc").value.trim(),
     address:document.getElementById("vAddress").value.trim(),
-    hours:document.getElementById("vHours").value.trim(),
-    open:document.getElementById("vOpen").checked}, lerCamposNichoAtual());
+    horarios:horarios,
+    hours:horarios?resumoHorarios(horarios):(s.hours||""),
+    open:st?st.aberta:false}, lerCamposNichoAtual());
 }
 function applyVitrinePreview(){
   var s=store(), d=vitrineDraft();
@@ -1872,12 +2077,15 @@ async function saveVitrine(){
   hideEl("vitrineError");
   var d=vitrineDraft(), nichoAntes=nichoAtual();
   if(d.name.length<2){ showError("vitrineError","Informe o nome da loja."); return; }
+  var erroHorarios=validarHorarios(d.horarios);
+  if(erroHorarios){ showError("vitrineError",erroHorarios); return; }
   var btn=document.getElementById("vSaveBtn"); btn.disabled=true;
   try{
     var payload={
       nome:d.name, categoria:d.category, nicho:d.category, descricao:d.desc, endereco:d.address, horario:d.hours,
       telefone:d.phone, whatsapp:d.whatsapp, aberto:d.open, atualizadoEm:serverTimestamp()
     };
+    if(d.horarios) payload.horarios=d.horarios;
     /* campos do nicho só gravam quando estão na tela (trocar de nicho não apaga os antigos) */
     if(document.getElementById("vProfissionais")) payload.profissionaisLoja=d.profissionaisLoja;
     if(document.getElementById("vFazEntrega")){
