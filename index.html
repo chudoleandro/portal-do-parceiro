@@ -467,7 +467,7 @@ input[type=range]{width:100%;accent-color:var(--green);min-height:36px}
       <div id="signupForm" class="hidden">
         <span class="badge">Novo parceiro</span>
         <h2>Criar conta da loja</h2>
-        <p class="muted small">Sua loja entra na rede começando zerada: você monta a vitrine, o catálogo e as regras de pontos no Portal.</p>
+        <p class="muted small">Sua loja entra na rede começando zerada. O cadastro passa pela aprovação da Nexus Automações: assim que for aprovada, você monta a vitrine, o catálogo e as regras de pontos no Portal.</p>
         <div id="signupError" class="alert error hidden"></div>
         <form onsubmit="return doSignup(event)">
           <div class="field"><label for="suStore">Nome da loja</label>
@@ -491,18 +491,23 @@ input[type=range]{width:100%;accent-color:var(--green);min-height:36px}
       <div id="completeForm" class="hidden">
         <span class="badge amber">Quase lá</span>
         <h2>Complete o cadastro da loja</h2>
-        <p class="muted small">Seu login já existe, mas a loja ainda não foi criada. Informe os dados abaixo para entrar no Portal.</p>
+        <p class="muted small">Seu login já existe, mas a loja ainda não foi criada. Informe os dados abaixo: a loja nasce aguardando a aprovação da Nexus Automações para entrar na rede.</p>
         <div id="completeError" class="alert error hidden"></div>
         <form onsubmit="return doCompleteStore(event)">
           <div class="field"><label for="cpStore">Nome da loja</label>
             <input class="input" id="cpStore" placeholder="Nome da sua loja"></div>
           <div class="field"><label for="cpOwner">Responsável pela loja</label>
             <input class="input" id="cpOwner" placeholder="Seu nome"></div>
-          <button class="btn block" type="submit">Criar minha loja e entrar</button>
+          <button class="btn block" type="submit">Criar minha loja</button>
         </form>
         <div style="text-align:center;margin-top:.6rem">
           <button class="linkbtn" type="button" onclick="logout()">Sair</button>
         </div>
+      </div>
+
+      <!-- loja pendente/bloqueada: acesso suspenso, sem operar -->
+      <div id="suspensoForm" class="hidden">
+        <div id="suspensoConteudo"></div>
       </div>
     </div>
   </section>
@@ -542,7 +547,7 @@ var doLogin=fbNaoCarregou, doSignup=fbNaoCarregou, doCompleteStore=fbNaoCarregou
 function showLogin(){showOnlyFb("loginForm");}
 function showForgot(){showOnlyFb("forgotForm");}
 function showSignup(){showOnlyFb("signupForm");}
-function showOnlyFb(id){["loginForm","forgotForm","signupForm","completeForm"].forEach(function(x){
+function showOnlyFb(id){["loginForm","forgotForm","signupForm","completeForm","suspensoForm"].forEach(function(x){
   document.getElementById(x).classList.toggle("hidden",x!==id);});}
 function togglePass(){var i=document.getElementById("loginPass"),b=document.getElementById("passToggle");
   var s=i.type==="password"; i.type=s?"text":"password"; b.textContent=s?"Ocultar":"Mostrar";}
@@ -568,6 +573,8 @@ const firebaseConfig = {
 /* Endereço público do Shopping de Pontos. Ao publicar, se o endereço mudar,
    troque só esta constante (ou ajuste o link na aba Compartilhar, por loja). */
 const SHOPPING_URL_PADRAO = "https://chudoleandro.github.io/shopping-de-pontos/";
+/* Contato da Nexus Automações (aprovação/suporte do lojista). */
+const NEXUS_WHATSAPP = "5519990053317";
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
@@ -593,6 +600,9 @@ var modalImgData = "";        /* foto nova (data URL) aguardando salvar o item *
 var modalImgPreview = "";     /* prévia local da foto nova */
 var busy = false;
 var sharePhone = "";          /* telefone opcional para enviar o link no WhatsApp */
+var presencaTimer = null;     /* heartbeat "online agora" (só o admin vê) */
+var presencaUid = null;
+var presencaErroAvisado = false;
 
 function store(){ return myStore; }
 function clientById(id){ for(var i=0;i<clients.length;i++) if(clients[i].id===id) return clients[i]; return null; }
@@ -717,7 +727,7 @@ function processImageFile(file, maxBytes, onOk, onError){
 
 /* ================= telas de entrada ================= */
 function showOnly(id){
-  ["loginForm","forgotForm","signupForm","completeForm"].forEach(function(x){
+  ["loginForm","forgotForm","signupForm","completeForm","suspensoForm"].forEach(function(x){
     document.getElementById(x).classList.toggle("hidden", x!==id);
   });
 }
@@ -781,7 +791,9 @@ async function criarLoja(uid, nomeLoja, responsavel, email){
   var batch=writeBatch(db);
   batch.set(doc(db,"lojas",uid), {
     ownerUid:uid, nome:nomeLoja, categoria:"", descricao:"", endereco:"", horario:"",
-    telefone:"", whatsapp:"", fotoCapaUrl:"", linkShopping:"", aberto:true, ativa:true,
+    telefone:"", whatsapp:"", fotoCapaUrl:"", linkShopping:"", aberto:true,
+    /* nasce aguardando aprovação da Nexus: fora da vitrine até o admin aprovar */
+    status:"pendente", ativa:false,
     regras:regrasPadrao(), criadoEm:serverTimestamp(), atualizadoEm:serverTimestamp()
   });
   batch.set(doc(db,"usuarios",uid), {
@@ -811,8 +823,8 @@ async function doSignup(ev){
       showError("signupError","Sua conta foi criada, mas a loja não pôde ser salva agora: "+traduzErro(e2)+" Entre com seu e-mail e senha para completar o cadastro da loja.");
       setBusy(ev.target,false); return false;
     }
-    toast("Conta da loja criada! Bem-vindo ao Portal, "+nome+".");
-    /* onAuthStateChanged entra no portal */
+    toast("Conta criada, "+nome+"! Sua loja está aguardando a aprovação da Nexus Automações para entrar na rede.");
+    await entrarNoPortal(cred.user); /* mostra a tela de aguardando aprovação */
   }catch(e){ showError("signupError", traduzErro(e)); }
   setBusy(ev.target,false);
   return false;
@@ -833,7 +845,45 @@ async function doCompleteStore(ev){
   setBusy(ev.target,false);
   return false;
 }
+/* ================= presença "online agora" (heartbeat p/ o admin) =================
+   Grava só online/ultimoVisto/ultimoPing/paginaAtual no próprio
+   usuarios/{uid}. Sem CPF/senha. Falha nunca trava o Portal. */
+function gravarPresencaPortal(online){
+  if(!presencaUid) return Promise.resolve();
+  return updateDoc(doc(db,"usuarios",presencaUid), {
+    online:!!online, ultimoVisto:serverTimestamp(),
+    ultimoPing:serverTimestamp(), paginaAtual:currentView
+  }).catch(function(e){
+    if(!presencaErroAvisado){ presencaErroAvisado=true;
+      if(window.console && console.warn) console.warn("Presença online não gravou (regras/rede):", e && e.code); }
+  });
+}
+function iniciarPresencaPortal(user){
+  if(!user) return;
+  if(presencaUid===user.uid && presencaTimer){ gravarPresencaPortal(true); return; }
+  pararPresencaPortal(false);
+  presencaUid=user.uid; presencaErroAvisado=false;
+  gravarPresencaPortal(true);
+  presencaTimer=setInterval(function(){ gravarPresencaPortal(true); },30000);
+}
+function pararPresencaPortal(marcarOffline){
+  if(presencaTimer){ clearInterval(presencaTimer); presencaTimer=null; }
+  var uid=presencaUid; presencaUid=null;
+  if(marcarOffline && uid){
+    return updateDoc(doc(db,"usuarios",uid), {
+      online:false, ultimoVisto:serverTimestamp(),
+      ultimoPing:serverTimestamp(), paginaAtual:currentView
+    }).catch(function(){});
+  }
+  return Promise.resolve();
+}
+window.addEventListener("pagehide", function(){ if(presencaUid) gravarPresencaPortal(false); });
+window.addEventListener("beforeunload", function(){ if(presencaUid) gravarPresencaPortal(false); });
+document.addEventListener("visibilitychange", function(){
+  if(!document.hidden && presencaUid) gravarPresencaPortal(true);
+});
 async function logout(){
+  try{ await pararPresencaPortal(true); }catch(e){}
   hideToast();
   try{ await signOut(auth); }catch(e){}
   /* onAuthStateChanged volta ao login limpo */
@@ -843,7 +893,7 @@ async function logout(){
 function mapLoja(uid, d){
   var r=d.regras||{};
   return {
-    id:uid, name:d.nome||"Minha Loja", category:d.categoria||"", cover:d.fotoCapaUrl||"",
+    id:uid, name:d.nome||"Minha Loja", status:d.status||"ativa", category:d.categoria||"", cover:d.fotoCapaUrl||"",
     desc:d.descricao||"", address:d.endereco||"", hours:d.horario||"",
     phone:d.telefone||"", whatsapp:d.whatsapp||"", shoppingLink:d.linkShopping||"", open:d.aberto!==false,
     rules:{
@@ -883,6 +933,7 @@ async function carregarDados(){
   var lojaSnap=await getDoc(doc(db,"lojas",uid));
   if(!lojaSnap.exists()) return false;
   myStore=mapLoja(uid, lojaSnap.data());
+  if(myStore.status!=="ativa") return true; /* suspensa: não carrega operação */
 
   var catSnap=await getDocs(collection(db,"lojas",uid,"catalogo"));
   myStore.catalog=catSnap.docs.map(function(d){ return mapItem(d.id, d.data()); })
@@ -931,6 +982,26 @@ function calcularResumo(vendas){
       paid:Number(v.valorPago)||0, discount:Number(v.descontoUsado)||0, points:Number(v.pontosGanhos)||0};
   });
 }
+function renderLojaSuspensa(){
+  var pendente = myStore && myStore.status==="pendente";
+  var nome = myStore ? myStore.name : "Sua loja";
+  var msg = encodeURIComponent("Olá, Nexus Automações! Sou da loja "+nome+" e preciso de ajuda com o acesso da minha loja no Shopping de Pontos.");
+  document.getElementById("portalView").classList.add("hidden");
+  document.getElementById("loginView").classList.remove("hidden");
+  document.getElementById("suspensoConteudo").innerHTML =
+    '<span class="badge '+(pendente?"amber":"red")+'">'+(pendente?"Aguardando aprovação":"Acesso suspenso")+'</span>'
+    +'<h2>'+(pendente?"Sua loja está aguardando aprovação":"Acesso da loja suspenso")+'</h2>'
+    +'<p class="muted small">'+(pendente
+        ? "Recebemos o cadastro da <strong>"+esc(nome)+"</strong>. A Nexus Automações confere os dados e libera a loja na rede — enquanto isso, o Portal fica em espera e a loja ainda não aparece no Shopping de Pontos. Assim que for aprovada, é só entrar de novo com o mesmo e-mail e senha."
+        : "O acesso da <strong>"+esc(nome)+"</strong> ao Portal está suspenso no momento e a loja não aparece no Shopping de Pontos. Seus dados, catálogo e clientes continuam guardados. Fale com a Nexus Automações para regularizar e reativar a loja.")
+    +'</p>'
+    +'<a class="btn whatsapp block" style="text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/'+NEXUS_WHATSAPP+'?text='+msg+'">Falar com a Nexus Automações no WhatsApp</a>'
+    +'<p class="muted small" style="text-align:center;margin:.7rem 0 0">Nexus Automações · (19) 99005-3317</p>'
+    +'<div style="text-align:center;margin-top:.6rem">'
+    +'<button class="linkbtn" type="button" onclick="logout()">Sair</button></div>';
+  showOnly("suspensoForm");
+  window.scrollTo(0,0);
+}
 async function entrarNoPortal(user){
   currentUser=user;
   loading=true;
@@ -948,6 +1019,8 @@ async function entrarNoPortal(user){
       showOnly("completeForm");
       return;
     }
+    iniciarPresencaPortal(user);
+    if(myStore && myStore.status!=="ativa"){ renderLojaSuspensa(); return; }
     currentView="dashboard";
     caixa={clientId:null,itemId:null,usePoints:true,done:false,search:""};
     busca={query:"",selectedId:null,results:[],searching:false,searched:false,error:""};
@@ -962,6 +1035,7 @@ async function entrarNoPortal(user){
   }
 }
 function voltarLoginLimpo(msg){
+  pararPresencaPortal(false);
   currentUser=null; myStore=null; clients=[]; CLIENT_EXTRA={}; networkTotal=null;
   document.getElementById("portalView").classList.add("hidden");
   document.getElementById("loginView").classList.remove("hidden");
@@ -982,6 +1056,7 @@ onAuthStateChanged(auth, async function(user){
   try{
     var uSnap=await getDoc(doc(db,"usuarios",user.uid));
     if(uSnap.exists() && uSnap.data().tipo==="cliente"){
+      pararPresencaPortal(false);
       await signOut(auth);
       voltarLoginLimpo("Essa conta é de cliente. Para comprar e usar pontos, entre pelo Shopping de Pontos. O Portal é só para lojistas parceiros.");
       return;
@@ -1385,6 +1460,7 @@ function sideStoreHtml(s){
 }
 function renderPortal(){
   var s=store(); if(!s) return;
+  if(s.status && s.status!=="ativa"){ renderLojaSuspensa(); return; }
   document.getElementById("sideStore").innerHTML=sideStoreHtml(s);
   document.getElementById("mainNav").innerHTML=NAV.map(function(n){
     return '<button type="button" class="'+(n.id===currentView?"sel":"")+'" onclick="goView(\''+n.id+'\')">'
@@ -1397,7 +1473,7 @@ function renderPortal(){
   if(currentView==="vitrine") bindVitrine();
   if(currentView==="pontos") bindPontos();
 }
-function goView(v){ currentView=v; renderPortal(); window.scrollTo(0,0); }
+function goView(v){ currentView=v; if(presencaUid) gravarPresencaPortal(true); renderPortal(); window.scrollTo(0,0); }
 function head(title,sub){ return '<div class="view-head"><h2>'+title+'</h2><p>'+sub+'</p></div>'; }
 function kpi(lbl,val,sub){
   return '<div class="kpi"><div class="lbl">'+lbl+'</div><div class="val">'+val+'</div><div class="sub">'+sub+'</div></div>';
