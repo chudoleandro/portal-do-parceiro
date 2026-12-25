@@ -274,6 +274,19 @@ input[type=range]{width:100%;accent-color:var(--green);min-height:36px}
   background:var(--card);font-weight:800;font-size:.88rem}
 .filter-row button.sel{background:var(--green-deep);color:#eafff4;border-color:var(--green-deep)}
 
+/* ---------- nichos adaptativos ---------- */
+.var-row{border:1.5px solid var(--line);border-radius:14px;padding:.8rem;margin-bottom:.7rem;background:var(--card2)}
+.var-row .grid3,.var-row .grid2{gap:.6rem}
+.var-row .field{margin-bottom:.5rem}
+.var-head{display:flex;justify-content:space-between;align-items:center;gap:.6rem;margin-bottom:.5rem}
+.check-row{display:flex;align-items:center;gap:.65rem;border:1.5px solid var(--line);border-radius:12px;
+  padding:.65rem .8rem;margin-bottom:.5rem;cursor:pointer;font-weight:700}
+.check-row input{width:20px;height:20px;accent-color:var(--green);flex:0 0 auto}
+.check-row .grow{flex:1;min-width:0}
+.nicho-resumo{font-size:.82rem;color:var(--muted);font-weight:600;line-height:1.45}
+.pick:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:640px){.modal{padding:1.1rem}}
+
 /* ---------- caixa ---------- */
 .pick-list{display:grid;gap:.55rem;max-height:300px;overflow-y:auto;padding-right:.2rem}
 .pick{display:flex;align-items:center;gap:.75rem;text-align:left;width:100%;background:var(--card);
@@ -472,6 +485,9 @@ input[type=range]{width:100%;accent-color:var(--green);min-height:36px}
         <form onsubmit="return doSignup(event)">
           <div class="field"><label for="suStore">Nome da loja</label>
             <input class="input" id="suStore" placeholder="Nome da sua loja"></div>
+          <div class="field"><label for="suNicho">Nicho da loja *</label>
+            <select class="input" id="suNicho" required><option value="">Selecione o nicho da sua loja</option><option>Beleza e barbearia</option><option>Moda</option><option>Alimentação</option><option>Oficina mecânica</option><option>Pet shop</option><option>Farmácia</option><option>Mercado</option><option>Serviços</option><option>Outro</option></select>
+            <p class="hint">O catálogo se adapta ao nicho: tamanhos, duração, adicionais, garantia, estoque e mais.</p></div>
           <div class="field"><label for="suOwner">Responsável pela loja</label>
             <input class="input" id="suOwner" placeholder="Seu nome"></div>
           <div class="field"><label for="suEmail">E-mail de acesso</label>
@@ -496,6 +512,9 @@ input[type=range]{width:100%;accent-color:var(--green);min-height:36px}
         <form onsubmit="return doCompleteStore(event)">
           <div class="field"><label for="cpStore">Nome da loja</label>
             <input class="input" id="cpStore" placeholder="Nome da sua loja"></div>
+          <div class="field"><label for="cpNicho">Nicho da loja *</label>
+            <select class="input" id="cpNicho" required><option value="">Selecione o nicho da sua loja</option><option>Beleza e barbearia</option><option>Moda</option><option>Alimentação</option><option>Oficina mecânica</option><option>Pet shop</option><option>Farmácia</option><option>Mercado</option><option>Serviços</option><option>Outro</option></select>
+            <p class="hint">O catálogo se adapta ao nicho: tamanhos, duração, adicionais, garantia, estoque e mais.</p></div>
           <div class="field"><label for="cpOwner">Responsável pela loja</label>
             <input class="input" id="cpOwner" placeholder="Seu nome"></div>
           <button class="btn block" type="submit">Criar minha loja</button>
@@ -590,11 +609,13 @@ var networkTotal = null;      /* null = não foi possível contar (regras) */
 var clients = [];             /* fichas carregadas (minha lista + busca), SEM cpf */
 var CLIENT_EXTRA = {};        /* extrato/lojas por cliente, carregado sob demanda */
 var myStore = null;           /* loja do lojista logado (lojas/{uid}) */
-var caixa = {clientId:null, itemId:null, usePoints:true, done:false, search:""};
+var caixa = {clientId:null, itemId:null, variacaoId:null, adicionaisSel:[], usePoints:true, done:false, search:""};
 var clientSearch = "";
 var busca = {query:"", selectedId:null, results:[], searching:false, searched:false, error:""};
 var movFilter = "todos";
 var pendingClientCpf = null;
+var modalVariacoes = [];      /* variações em edição no modal do item */
+var modalAdicionais = [];     /* adicionais em edição no modal do item */
 var modalImgChoice = "";      /* URL atual da foto no modal do item */
 var modalImgData = "";        /* foto nova (data URL) aguardando salvar o item */
 var modalImgPreview = "";     /* prévia local da foto nova */
@@ -787,10 +808,11 @@ function regrasPadrao(){
   return {percentualPadrao:10, limitePorCompraPct:30, tetoMensal:600, tetoUsadoMes:0,
           tetoMesRef:mesRefAtual(), validadeDias:90, saldoMinimo:5};
 }
-async function criarLoja(uid, nomeLoja, responsavel, email){
+async function criarLoja(uid, nomeLoja, responsavel, email, nicho){
   var batch=writeBatch(db);
   batch.set(doc(db,"lojas",uid), {
-    ownerUid:uid, nome:nomeLoja, categoria:"", descricao:"", endereco:"", horario:"",
+    ownerUid:uid, nome:nomeLoja, categoria:nicho||"", nicho:nicho||"", profissionaisLoja:[],
+    fazEntrega:false, retirada:true, taxaEntrega:0, descricao:"", endereco:"", horario:"",
     telefone:"", whatsapp:"", fotoCapaUrl:"", linkShopping:"", aberto:true,
     /* nasce aguardando aprovação da Nexus: fora da vitrine até o admin aprovar */
     status:"pendente", ativa:false,
@@ -805,10 +827,12 @@ async function doSignup(ev){
   ev.preventDefault();
   hideEl("signupError");
   var nome=document.getElementById("suStore").value.trim();
+  var nicho=document.getElementById("suNicho").value;
   var resp=document.getElementById("suOwner").value.trim();
   var email=document.getElementById("suEmail").value.trim().toLowerCase();
   var p1=document.getElementById("suPass").value, p2=document.getElementById("suPass2").value;
   if(nome.length<2){ showError("signupError","Informe o nome da loja."); return false; }
+  if(NICHOS.indexOf(nicho)<0){ showError("signupError","Selecione o nicho da loja — é ele que adapta o catálogo (tamanhos, duração, adicionais, garantia, estoque…)."); return false; }
   if(resp.length<2){ showError("signupError","Informe o nome do responsável pela loja."); return false; }
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ showError("signupError","E-mail inválido. Confira o e-mail informado."); return false; }
   if(p1.length<6){ showError("signupError","A senha precisa ter pelo menos 6 caracteres."); return false; }
@@ -818,7 +842,7 @@ async function doSignup(ev){
     await setPersistence(auth, browserLocalPersistence);
     var cred=await createUserWithEmailAndPassword(auth, email, p1);
     try{
-      await criarLoja(cred.user.uid, nome, resp, email);
+      await criarLoja(cred.user.uid, nome, resp, email, nicho);
     }catch(e2){
       showError("signupError","Sua conta foi criada, mas a loja não pôde ser salva agora: "+traduzErro(e2)+" Entre com seu e-mail e senha para completar o cadastro da loja.");
       setBusy(ev.target,false); return false;
@@ -833,13 +857,15 @@ async function doCompleteStore(ev){
   ev.preventDefault();
   hideEl("completeError");
   var nome=document.getElementById("cpStore").value.trim();
+  var nicho=document.getElementById("cpNicho").value;
   var resp=document.getElementById("cpOwner").value.trim();
   if(nome.length<2){ showError("completeError","Informe o nome da loja."); return false; }
+  if(NICHOS.indexOf(nicho)<0){ showError("completeError","Selecione o nicho da loja — é ele que adapta o catálogo (tamanhos, duração, adicionais, garantia, estoque…)."); return false; }
   if(resp.length<2){ showError("completeError","Informe o nome do responsável pela loja."); return false; }
   if(!currentUser){ showError("completeError","Sua sessão expirou. Faça login de novo."); return false; }
   setBusy(ev.target,true);
   try{
-    await criarLoja(currentUser.uid, nome, resp, currentUser.email||"");
+    await criarLoja(currentUser.uid, nome, resp, currentUser.email||"", nicho);
     await entrarNoPortal(currentUser);
   }catch(e){ showError("completeError", traduzErro(e)); }
   setBusy(ev.target,false);
@@ -889,11 +915,93 @@ async function logout(){
   /* onAuthStateChanged volta ao login limpo */
 }
 
+
+/* ================= nichos adaptativos =================
+   Modelo compartilhado (Shopping/Painel usam igual):
+   loja: categoria=nicho, nicho, profissionaisLoja[], fazEntrega, retirada, taxaEntrega.
+   item: campos opcionais tipoItem, variacoes[], adicionais[], duracaoMin, profissionais[],
+   garantiaDias, garantiaKm, tempoEstimado, unidade, estoque, codigoBarras, porte,
+   exigeReceita, tempoPreparoMin, atendimento, sobOrcamento, apresentacao. */
+var NICHOS=["Beleza e barbearia","Moda","Alimentação","Oficina mecânica","Pet shop","Farmácia","Mercado","Serviços","Outro"];
+function nichoValido(n){ return NICHOS.indexOf(n)>=0 ? n : ""; }
+function nichoAtual(s){ s=s||store(); if(!s) return ""; return nichoValido(s.nicho)||nichoValido(s.category); }
+function avisoNichoHtml(comBotao){
+  if(nichoAtual()) return "";
+  return '<div class="alert warn">⚠️ <b>Escolha o nicho da sua loja.</b> É o nicho que adapta o catálogo '
+    +'(tamanhos, duração, adicionais, garantia, estoque…). Você continua operando normalmente — '
+    +'é só selecionar em “Minha vitrine” e salvar.'
+    +(comBotao?' <button class="btn sm" type="button" style="margin-left:.5rem" onclick="goView(\'vitrine\')">Escolher o nicho</button>':'')
+    +'</div>';
+}
+function parseListaNomes(txt){
+  return String(txt||"").split(/[,\n;]/).map(function(x){return x.trim();}).filter(Boolean);
+}
+function numOuNull(v){ if(v==null||v==="") return null; var n=Number(v); return isNaN(n)?null:n; }
+function mapVariacao(v,i){
+  v=v||{};
+  return {id:v.id||("v"+(i+1)), nome:v.nome||"", tamanho:v.tamanho||"", cor:v.cor||"",
+    preco:Number(v.preco)||0, precoPromo:v.precoPromo!=null&&Number(v.precoPromo)>0?Number(v.precoPromo):null,
+    percentualPontos:v.percentualPontos!=null?Number(v.percentualPontos):null,
+    estoque:numOuNull(v.estoque)};
+}
+function mapAdicional(a){ a=a||{}; return {nome:a.nome||"", preco:Number(a.preco)||0}; }
+function variacaoNomeLegivel(v){
+  if(!v) return "";
+  var partes=[];
+  if(v.nome) partes.push(v.nome);
+  if(v.tamanho && v.tamanho!==v.nome) partes.push("Tam. "+v.tamanho);
+  if(v.cor) partes.push(v.cor);
+  return partes.join(" • ")||"Variação";
+}
+function variacaoPreco(v){ return v.precoPromo!=null&&v.precoPromo>0 ? v.precoPromo : v.preco; }
+function itemVariacoes(it){ return (it&&it.variacoes)||[]; }
+function itemAdicionais(it){ return (it&&it.adicionais)||[]; }
+function itemPrecoAPartir(it){
+  var vs=itemVariacoes(it);
+  if(!vs.length) return itemPrice(it);
+  return Math.min.apply(null, vs.map(variacaoPreco));
+}
+function itemEsgotado(it){
+  var vs=itemVariacoes(it);
+  if(vs.length) return vs.every(function(v){ return v.estoque!=null && v.estoque<=0; });
+  return it.estoque!=null && it.estoque<=0;
+}
+function itemResumoNicho(it){
+  var p=[];
+  if(it.tipoItem) p.push(it.tipoItem.charAt(0).toUpperCase()+it.tipoItem.slice(1));
+  var vs=itemVariacoes(it);
+  if(vs.length) p.push(vs.map(function(v){
+    return variacaoNomeLegivel(v)+" "+money(variacaoPreco(v))
+      +(v.percentualPontos!=null?" ("+v.percentualPontos+"%)":"")
+      +(v.estoque!=null?(v.estoque<=0?" — esgotado":" — estoque "+v.estoque):"");
+  }).join(" · "));
+  if(itemAdicionais(it).length) p.push("Adicionais: "+itemAdicionais(it).map(function(a){
+    return a.nome+" +"+money(a.preco); }).join(", "));
+  if(it.duracaoMin) p.push("Duração "+it.duracaoMin+" min");
+  if(it.profissionais&&it.profissionais.length) p.push("Com "+it.profissionais.join(", "));
+  if(it.tempoPreparoMin) p.push("Preparo ±"+it.tempoPreparoMin+" min");
+  if(it.garantiaDias||it.garantiaKm) p.push("Garantia "+[it.garantiaDias?it.garantiaDias+" dias":"",it.garantiaKm?it.garantiaKm+" km":""].filter(Boolean).join(" / "));
+  if(it.tempoEstimado) p.push("Tempo estimado: "+it.tempoEstimado);
+  if(it.porte) p.push("Porte "+it.porte);
+  if(it.apresentacao) p.push(it.apresentacao);
+  if(it.exigeReceita) p.push("⚠️ Exige receita");
+  if(it.unidade) p.push("Vendido por "+it.unidade);
+  if(!vs.length && it.estoque!=null) p.push(it.estoque<=0?"Esgotado":"Estoque "+it.estoque);
+  if(it.codigoBarras) p.push("Cód. "+it.codigoBarras);
+  if(it.atendimento) p.push("Atendimento "+it.atendimento);
+  if(it.sobOrcamento) p.push("Sob orçamento");
+  return p.join(" • ");
+}
+
 /* ================= carregamento dos dados reais ================= */
 function mapLoja(uid, d){
   var r=d.regras||{};
   return {
-    id:uid, name:d.nome||"Minha Loja", status:d.status||"ativa", category:d.categoria||"", cover:d.fotoCapaUrl||"",
+    id:uid, name:d.nome||"Minha Loja", status:d.status||"ativa",
+    category:d.categoria||d.nicho||"", nicho:nichoValido(d.nicho)||nichoValido(d.categoria),
+    profissionaisLoja:Array.isArray(d.profissionaisLoja)?d.profissionaisLoja:[],
+    fazEntrega:d.fazEntrega===true, retirada:d.retirada!==false,
+    taxaEntrega:Number(d.taxaEntrega)||0, cover:d.fotoCapaUrl||"",
     desc:d.descricao||"", address:d.endereco||"", hours:d.horario||"",
     phone:d.telefone||"", whatsapp:d.whatsapp||"", shoppingLink:d.linkShopping||"", open:d.aberto!==false,
     rules:{
@@ -911,10 +1019,22 @@ function mapLoja(uid, d){
 }
 var TIPO_LABEL={produto:"Produto", servico:"Serviço", combo:"Combo"};
 function mapItem(id, d){
+  d=d||{};
   return {id:id, name:d.nome||"", desc:d.descricao||"",
     type:TIPO_LABEL[d.tipo]||"Produto", tipoRaw:d.tipo||"produto",
     price:Number(d.preco)||0, promo:d.precoPromo!=null?Number(d.precoPromo):null,
-    pct:Number(d.percentualPontos)||0, img:d.fotoUrl||"", active:d.ativo!==false};
+    pct:Number(d.percentualPontos)||0, img:d.fotoUrl||"", active:d.ativo!==false,
+    tipoItem:d.tipoItem||"",
+    variacoes:Array.isArray(d.variacoes)?d.variacoes.map(mapVariacao):[],
+    adicionais:Array.isArray(d.adicionais)?d.adicionais.map(mapAdicional):[],
+    duracaoMin:Number(d.duracaoMin)||0,
+    profissionais:Array.isArray(d.profissionais)?d.profissionais:[],
+    garantiaDias:Number(d.garantiaDias)||0, garantiaKm:Number(d.garantiaKm)||0,
+    tempoEstimado:d.tempoEstimado||"", unidade:d.unidade||"",
+    estoque:numOuNull(d.estoque), codigoBarras:d.codigoBarras||"",
+    porte:d.porte||"", exigeReceita:d.exigeReceita===true,
+    tempoPreparoMin:Number(d.tempoPreparoMin)||0, atendimento:d.atendimento||"",
+    sobOrcamento:d.sobOrcamento===true, apresentacao:d.apresentacao||""};
 }
 function mapCliente(id, d){
   return {id:id, name:d.nome||"", phone:d.telefone||"", email:d.email||"",
@@ -979,6 +1099,7 @@ function calcularResumo(vendas){
   });
   s.movements=vendas.map(function(v){
     return {when:fmtDataHora(v.criadoEm), client:v.clienteNome||"Cliente", item:v.itemNome||"",
+      variacaoNome:v.variacaoNome||"", adicionais:Array.isArray(v.adicionais)?v.adicionais:[],
       paid:Number(v.valorPago)||0, discount:Number(v.descontoUsado)||0, points:Number(v.pontosGanhos)||0};
   });
 }
@@ -1022,7 +1143,7 @@ async function entrarNoPortal(user){
     iniciarPresencaPortal(user);
     if(myStore && myStore.status!=="ativa"){ renderLojaSuspensa(); return; }
     currentView="dashboard";
-    caixa={clientId:null,itemId:null,usePoints:true,done:false,search:""};
+    caixa={clientId:null,itemId:null,variacaoId:null,adicionaisSel:[],usePoints:true,done:false,search:""};
     busca={query:"",selectedId:null,results:[],searching:false,searched:false,error:""};
     renderPortal();
     window.scrollTo(0,0);
@@ -1483,7 +1604,10 @@ function shortcut(view,title,sub){
 }
 function movRow(m){
   return '<div class="mov-row"><div class="grow"><b>'+esc(m.client)+'</b><br>'
-    +'<span class="small muted">'+esc(m.item)+' • '+esc(m.when)+'</span></div>'
+    +'<span class="small muted">'+esc(m.item)
+    +(m.variacaoNome?' • '+esc(m.variacaoNome):'')
+    +((m.adicionais&&m.adicionais.length)?' • + '+esc(m.adicionais.map(function(a){return a.nome;}).join(", ")):'')
+    +' • '+esc(m.when)+'</span></div>'
     +(m.discount>0?'<span class="badge amber">Desconto '+money(m.discount)+'</span>':'')
     +'<span class="badge">+'+money(m.points)+' em pontos</span>'
     +'<b class="num">'+money(m.paid)+'</b></div>';
@@ -1509,6 +1633,12 @@ function previewHtml(s){
   if(s.hours) meta.push('<span>'+esc(s.hours)+'</span>');
   if(s.address) meta.push('<span>'+esc(s.address)+'</span>');
   if(s.whatsapp||s.phone) meta.push('<span>WhatsApp '+esc(s.whatsapp||s.phone)+'</span>');
+  if(nichoAtual(s)==="Alimentação"){
+    if(s.fazEntrega) meta.push('<span>🛵 Entrega'+(s.taxaEntrega>0?" "+money(s.taxaEntrega):" grátis")+'</span>');
+    if(s.retirada) meta.push('<span>Retirada no local</span>');
+  }
+  if(s.profissionaisLoja&&s.profissionaisLoja.length)
+    meta.push('<span>Profissionais: '+esc(s.profissionaisLoja.join(", "))+'</span>');
   var html='<div class="preview-shell"><p class="tiny muted" style="margin:0 0 .6rem;font-weight:800;text-transform:uppercase;letter-spacing:.06em">Como o cliente vê no Shopping de Pontos</p>'
     +'<div class="preview-phone">'+cover
     +'<div class="preview-body"><div class="head-row" style="align-items:center"><h4>'+esc(s.name)+'</h4>'
@@ -1524,10 +1654,11 @@ function previewHtml(s){
     var thumb=it.img?'<img src="'+esc(it.img)+'" alt="">':'<span class="img-ph" aria-hidden="true">'+uploadIcon(24)+'</span>';
     html+='<div class="preview-item">'+thumb+'<div class="grow"><b>'+esc(it.name)+'</b>'
       +(it.desc?'<span class="tiny muted">'+esc(it.desc)+'</span><br>':'')
+      +(itemResumoNicho(it)?'<span class="tiny muted">'+esc(itemResumoNicho(it))+'</span><br>':'')
       +(it.type==="Combo"?'<span class="badge amber">Combo</span> ':'')
       +(it.promo?'<span class="badge">Promoção</span> ':'')
       +'<span class="badge">+'+it.pct+'% em pontos ('+money(back)+')</span></div>'
-      +'<div class="price">'+(it.promo?'<s>'+money(it.price)+'</s>':'')+money(p)+'</div></div>';
+      +'<div class="price">'+(itemVariacoes(it).length?'<span class="tiny muted">a partir de</span><br>':(it.promo?'<s>'+money(it.price)+'</s>':''))+money(itemPrecoAPartir(it))+'</div></div>';
   });
   html+='</div></div></div>';
   return html;
@@ -1552,6 +1683,7 @@ function viewDashboard(){
     : '<p class="muted" style="margin:0">Nenhuma movimentação ainda. Quando você registrar a primeira venda no caixa, ela aparece aqui.</p>';
   var mes=new Date().toLocaleDateString("pt-BR",{month:"long",year:"numeric"});
   return head("Olá, "+esc(s.name)+" 👋","Resumo da sua loja na rede • "+mes)
+  +avisoNichoHtml(true)
   +'<div class="kpis">'
   + kpi("Clientes da minha lista", s.clientIds.length, "cadastrados por você")
   + kpi("Base da rede alcançável", redeTexto(), redeSub())
@@ -1583,18 +1715,46 @@ function viewDashboard(){
 }
 
 /* ================= minha vitrine ================= */
+function camposVitrineNichoHtml(nicho, fonte){
+  fonte=fonte||store();
+  if(nicho==="Beleza e barbearia"||nicho==="Serviços"){
+    return '<div class="field"><label for="vProfissionais">Profissionais da loja</label>'
+      +'<input class="input" id="vProfissionais" value="'+esc((fonte.profissionaisLoja||[]).join(", "))+'" placeholder="Ex.: Ana, Bruno, Carla">'
+      +'<p class="hint">Separe por vírgula. No catálogo, cada serviço pode indicar quais profissionais atendem.</p></div>';
+  }
+  if(nicho==="Alimentação"){
+    return '<div class="toggle-row" style="margin-bottom:.8rem"><div><b>Faz entrega</b><br><span class="small muted">O cliente vê que sua loja entrega.</span></div>'
+      +'<label class="switch"><input type="checkbox" id="vFazEntrega" '+(fonte.fazEntrega?"checked":"")+'><span class="track"></span></label></div>'
+      +'<div class="toggle-row" style="margin-bottom:.8rem"><div><b>Retirada no local</b><br><span class="small muted">Cliente pode retirar o pedido na loja.</span></div>'
+      +'<label class="switch"><input type="checkbox" id="vRetirada" '+(fonte.retirada?"checked":"")+'><span class="track"></span></label></div>'
+      +'<div class="field"><label for="vTaxaEntrega">Taxa de entrega (R$)</label>'
+      +'<input class="input" id="vTaxaEntrega" type="number" step="0.01" min="0" value="'+(fonte.taxaEntrega||0)+'">'
+      +'<p class="hint">Deixe 0 para entrega grátis. No catálogo, marmitex tem tamanhos (P/M/G ou nome livre), adicionais e tempo de preparo.</p></div>';
+  }
+  var dicas={
+    "Moda":"No catálogo, cada peça pode ter variações de tamanho e cor, com preço, % e estoque por variação.",
+    "Oficina mecânica":"No catálogo, serviços e peças podem ter garantia (dias/km) e tempo estimado.",
+    "Pet shop":"No catálogo, produtos e serviços (banho, tosa…) podem indicar o porte do pet.",
+    "Farmácia":"No catálogo, cada item pode ter apresentação (ex.: caixa com 20 comprimidos) e aviso de receita.",
+    "Mercado":"No catálogo, cada item pode ter unidade (un/kg/L), estoque e código de barras.",
+    "Outro":"Catálogo genérico: produto, serviço ou combo, com variações opcionais."
+  };
+  return dicas[nicho]?'<p class="hint" style="margin:-.2rem 0 1rem">'+dicas[nicho]+'</p>':"";
+}
 function viewVitrine(){
-  var s=store();
-  var cats=["Beleza e barbearia","Moda","Alimentação","Oficina mecânica","Pet shop","Farmácia","Mercado","Serviços","Outro"];
-  if(s.category && cats.indexOf(s.category)<0) cats.unshift(s.category);
+  var s=store(), nicho=nichoAtual(s);
   return head("Minha vitrine","É assim que sua loja aparece no Shopping. Edite, salve e veja a prévia com os dados salvos.")
+  +avisoNichoHtml(false)
   +'<div class="split"><div class="card">'
   + '<div id="vitrineError" class="alert error hidden"></div>'
   + '<div class="field"><label for="vName">Nome da loja</label><input class="input" id="vName" value="'+esc(s.name)+'" placeholder="Nome da sua loja"></div>'
-  + '<div class="grid2"><div class="field"><label for="vCategory">Categoria</label><select class="input" id="vCategory">'
-  +   '<option value=""'+(s.category?"":" selected")+'>Selecione a categoria</option>'
-  +   cats.map(function(c){return '<option'+(c===s.category?" selected":"")+'>'+c+'</option>';}).join("")+'</select></div>'
+  + '<div class="grid2"><div class="field"><label for="vCategory">Nicho / categoria da loja</label><select class="input" id="vCategory" onchange="onNichoVitrineChange()">'
+  +   '<option value=""'+(nicho?"":" selected")+'>Selecione o nicho</option>'
+  +   NICHOS.map(function(c){return '<option'+(c===nicho?" selected":"")+'>'+c+'</option>';}).join("")+'</select>'
+  +   '<p class="hint">O nicho adapta o catálogo e a vitrine. Trocar não apaga itens já cadastrados.</p></div>'
   + '<div class="field"><label for="vPhone">Telefone</label><input class="input" id="vPhone" value="'+esc(s.phone)+'" placeholder="(19) 99999-9999" oninput="maskPhoneInput(this)"></div></div>'
+  + '<div id="nichoTrocaAviso" class="alert warn hidden"></div>'
+  + '<div id="nichoCampos">'+camposVitrineNichoHtml(nicho,s)+'</div>'
   + '<div class="field"><label for="vWhatsapp">WhatsApp</label><input class="input" id="vWhatsapp" value="'+esc(s.whatsapp)+'" placeholder="(19) 99999-9999" oninput="maskPhoneInput(this)">'
   +   '<p class="hint">É o número que o cliente usa para falar com a loja no Shopping.</p></div>'
   + '<div class="field"><label for="vDesc">Descrição</label><textarea class="input" id="vDesc" placeholder="Conte o que sua loja faz, em uma ou duas frases. É o texto que o cliente lê no Shopping.">'+esc(s.desc)+'</textarea></div>'
@@ -1610,23 +1770,58 @@ function viewVitrine(){
   + '<button class="btn block" type="button" id="vSaveBtn" onclick="saveVitrine()">Salvar vitrine no Shopping</button>'
   +'</div><div class="sticky" id="vitrinePreview">'+previewHtml(s)+'</div></div>';
 }
+function bindNichoCampos(){
+  ["vProfissionais","vFazEntrega","vRetirada","vTaxaEntrega"].forEach(function(id){
+    var el=document.getElementById(id);
+    if(el){ el.addEventListener("input",applyVitrinePreview); el.addEventListener("change",applyVitrinePreview); }
+  });
+}
 function bindVitrine(){
   ["vName","vCategory","vPhone","vWhatsapp","vDesc","vAddress","vHours"].forEach(function(id){
     document.getElementById(id).addEventListener("input",applyVitrinePreview);
     document.getElementById(id).addEventListener("change",applyVitrinePreview);
   });
   document.getElementById("vOpen").addEventListener("change",applyVitrinePreview);
+  bindNichoCampos();
+}
+function lerCamposNichoAtual(){
+  var s=store(), prof=document.getElementById("vProfissionais"),
+      fe=document.getElementById("vFazEntrega"), ret=document.getElementById("vRetirada"),
+      taxa=document.getElementById("vTaxaEntrega");
+  return {
+    profissionaisLoja:prof?parseListaNomes(prof.value):(s.profissionaisLoja||[]),
+    fazEntrega:fe?fe.checked:!!s.fazEntrega,
+    retirada:ret?ret.checked:s.retirada!==false,
+    taxaEntrega:taxa?Math.max(0,parseFloat(taxa.value)||0):(s.taxaEntrega||0)
+  };
+}
+function onNichoVitrineChange(){
+  var temp=lerCamposNichoAtual();
+  var nicho=document.getElementById("vCategory").value;
+  document.getElementById("nichoCampos").innerHTML=
+    camposVitrineNichoHtml(nicho, Object.assign({},store(),temp));
+  bindNichoCampos();
+  var aviso=document.getElementById("nichoTrocaAviso"), atual=nichoAtual();
+  if(nicho && atual && nicho!==atual){
+    aviso.textContent="Você está trocando o nicho de “"+atual+"” para “"+nicho+"”. Ao salvar, a vitrine e o catálogo se readaptam ao novo nicho — os itens antigos continuam salvos, nada é apagado.";
+    aviso.classList.remove("hidden");
+  }else if(nicho && !atual){
+    aviso.textContent="Nicho “"+nicho+"” selecionado: ao salvar, o catálogo se adapta a ele (itens já cadastrados continuam salvos).";
+    aviso.classList.remove("hidden");
+  }else aviso.classList.add("hidden");
+  applyVitrinePreview();
 }
 function vitrineDraft(){
-  var s=store();
-  return {name:document.getElementById("vName").value.trim()||s.name,
-    category:document.getElementById("vCategory").value,
+  var s=store(), cat=document.getElementById("vCategory").value;
+  return Object.assign({
+    name:document.getElementById("vName").value.trim()||s.name,
+    category:cat, nicho:cat,
     phone:document.getElementById("vPhone").value.trim(),
     whatsapp:document.getElementById("vWhatsapp").value.trim(),
     desc:document.getElementById("vDesc").value.trim(),
     address:document.getElementById("vAddress").value.trim(),
     hours:document.getElementById("vHours").value.trim(),
-    open:document.getElementById("vOpen").checked};
+    open:document.getElementById("vOpen").checked}, lerCamposNichoAtual());
 }
 function applyVitrinePreview(){
   var s=store(), d=vitrineDraft();
@@ -1675,42 +1870,65 @@ async function removeCover(){
 }
 async function saveVitrine(){
   hideEl("vitrineError");
-  var d=vitrineDraft();
+  var d=vitrineDraft(), nichoAntes=nichoAtual();
   if(d.name.length<2){ showError("vitrineError","Informe o nome da loja."); return; }
   var btn=document.getElementById("vSaveBtn"); btn.disabled=true;
   try{
-    await updateDoc(doc(db,"lojas",currentUser.uid), {
-      nome:d.name, categoria:d.category, descricao:d.desc, endereco:d.address, horario:d.hours,
+    var payload={
+      nome:d.name, categoria:d.category, nicho:d.category, descricao:d.desc, endereco:d.address, horario:d.hours,
       telefone:d.phone, whatsapp:d.whatsapp, aberto:d.open, atualizadoEm:serverTimestamp()
-    });
+    };
+    /* campos do nicho só gravam quando estão na tela (trocar de nicho não apaga os antigos) */
+    if(document.getElementById("vProfissionais")) payload.profissionaisLoja=d.profissionaisLoja;
+    if(document.getElementById("vFazEntrega")){
+      payload.fazEntrega=d.fazEntrega; payload.retirada=d.retirada;
+      payload.taxaEntrega=cents(d.taxaEntrega);
+    }
+    await updateDoc(doc(db,"lojas",currentUser.uid), payload);
     Object.assign(store(), d);
     document.getElementById("sideStore").innerHTML=sideStoreHtml(store());
     document.getElementById("vitrinePreview").innerHTML=previewHtml(store());
-    toast("Vitrine de "+store().name+" salva e publicada no Shopping!");
+    hideEl("nichoTrocaAviso");
+    if(d.category && nichoAntes && d.category!==nichoAntes)
+      toast("Vitrine salva! Nicho trocado para “"+d.category+"” — o catálogo já se readaptou e os itens antigos continuam salvos.");
+    else if(!d.category)
+      toast("Vitrine salva! Só falta escolher o nicho da loja para o catálogo se adaptar.");
+    else toast("Vitrine de "+store().name+" salva e publicada no Shopping!");
   }catch(e){ showError("vitrineError", traduzErro(e)); }
   btn.disabled=false;
 }
 
 /* ================= catálogo ================= */
+function rotuloNovoItem(nicho){
+  return {"Beleza e barbearia":"+ Novo serviço / combo","Moda":"+ Nova peça",
+    "Alimentação":"+ Novo item do cardápio","Oficina mecânica":"+ Novo serviço / peça",
+    "Pet shop":"+ Novo produto / serviço","Farmácia":"+ Novo item",
+    "Mercado":"+ Novo produto","Serviços":"+ Novo serviço"}[nicho]||"+ Novo item / combo";
+}
 function viewCatalogo(){
-  var s=store();
+  var s=store(), nicho=nichoAtual(s);
   var cards=s.catalog.map(function(it){
-    var p=itemPrice(it);
+    var vs=itemVariacoes(it), p=itemPrecoAPartir(it), resumo=itemResumoNicho(it);
     var ph=it.img?'<img class="ph" src="'+esc(it.img)+'" alt="'+esc(it.name)+'">'
       :'<button type="button" class="ph img-ph upload-ph" onclick="openItemModal(\''+it.id+'\')" aria-label="Enviar foto de '+esc(it.name)+'">'+uploadIcon(34)+'Enviar imagem<span>Foto deste item</span></button>';
     return '<article class="item-card'+(it.active?"":" off")+'">'+ph
       +'<div class="bd"><div class="head-row" style="align-items:center"><h4>'+esc(it.name)+'</h4>'
       +(it.active?'<span class="badge">Ativo</span>':'<span class="badge gray">Pausado</span>')+'</div>'
       +'<span class="small muted">'+esc(it.desc)+'</span>'
-      +'<div>'+(it.type==="Combo"?'<span class="badge amber">Combo</span> ':'<span class="badge gray">'+esc(it.type)+'</span> ')
-      +(it.promo?'<span class="badge">Promoção</span>':'')+'</div>'
+      +'<div>'+(it.type==="Combo"?'<span class="badge amber">Combo</span> ':'<span class="badge gray">'+esc(it.tipoItem||it.type)+'</span> ')
+      +(it.promo&&!vs.length?'<span class="badge">Promoção</span> ':'')
+      +(it.exigeReceita?'<span class="badge red">Exige receita</span> ':'')
+      +(itemEsgotado(it)?'<span class="badge red">Esgotado</span>':'')+'</div>'
+      +(resumo?'<span class="nicho-resumo">'+esc(resumo)+'</span>':"")
       +'<div class="head-row" style="align-items:baseline"><span class="price" style="font-size:1.15rem">'
-      +(it.promo?'<s>'+money(it.price)+'</s>':'')+money(p)+'</span>'
+      +(vs.length?'<span class="tiny muted">a partir de</span> ':(it.promo?'<s>'+money(it.price)+'</s>':""))+money(p)
+      +(it.unidade?'<span class="tiny muted"> /'+esc(it.unidade)+'</span>':"")+'</span>'
       +'<span class="pct-big">devolve '+it.pct+'%</span></div>'
       +'<span class="tiny muted">Cliente ganha '+money(cents(p*it.pct/100))+' em pontos neste item.</span>'
       +'<div class="acts">'
       +'<button class="btn ghost sm" onclick="openItemModal(\''+it.id+'\')">Editar</button>'
-      +'<button class="btn ghost sm" onclick="toggleItem(\''+it.id+'\')">'+(it.active?"Pausar":"Ativar")+'</button>'
+      +'<button class="btn ghost sm" onclick="toggleItem(\''+it.id+'\')">'
+      +(it.active?"Pausar":"Ativar")+'</button>'
       +'<button class="btn ghost sm" style="color:var(--red)" onclick="askDeleteItem(\''+it.id+'\')">Excluir</button>'
       +'</div></div></article>';
   }).join("");
@@ -1718,12 +1936,14 @@ function viewCatalogo(){
     ? '<div class="catalog-grid">'+cards+'</div>'
     : '<div class="card empty-state"><div class="coin-big">P</div>'
       +'<h3>Nenhum item ainda</h3>'
-      +'<p>Seu catálogo está vazio. Adicione o primeiro produto, serviço ou combo com preço e a % que ele devolve em pontos — é isso que o cliente vê no Shopping.</p>'
+      +'<p>Seu catálogo está vazio. Adicione o primeiro item com preço e a % que ele devolve em pontos — é isso que o cliente vê no Shopping.</p>'
       +'<button class="btn" onclick="openItemModal(null)">Adicionar primeiro item</button></div>';
-  return head("Catálogo","Produtos, serviços e combos da sua loja. A % de pontos é você quem decide, item por item — nada é fixo.")
+  return head("Catálogo","Produtos, serviços e combos da sua loja"+(nicho?" • nicho: "+nicho:"")
+    +". A % de pontos é você quem decide, item por item — nada é fixo.")
+  +avisoNichoHtml(true)
   +'<div class="head-row" style="margin-bottom:1.1rem"><p class="muted" style="margin:0">'+s.catalog.length+' itens • '
   + s.catalog.filter(function(i){return i.active;}).length+' ativos no Shopping</p>'
-  +(s.catalog.length?'<button class="btn" onclick="openItemModal(null)">+ Novo item / combo</button>':'')+'</div>'
+  +(s.catalog.length?'<button class="btn" onclick="openItemModal(null)">'+rotuloNovoItem(nicho)+'</button>':"")+'</div>'
   +body;
 }
 function findItem(id){ var c=store().catalog; for(var i=0;i<c.length;i++) if(c[i].id===id) return c[i]; return null; }
@@ -1748,29 +1968,233 @@ async function deleteItem(id){
   try{
     await deleteDoc(doc(db,"lojas",currentUser.uid,"catalogo",id));
     s.catalog=s.catalog.filter(function(x){return x.id!==id;});
-    if(caixa.itemId===id) caixa.itemId=null;
+    if(caixa.itemId===id){ caixa.itemId=null; caixa.variacaoId=null; caixa.adicionaisSel=[]; }
     closeModal(); renderPortal();
     toast(it.name+" excluído do catálogo.");
   }catch(e){ toast(traduzErro(e)); }
 }
+/* ---- editor de item adaptado ao nicho ---- */
+var NICHOS_COM_VARIACOES=["Moda","Alimentação","Oficina mecânica","Pet shop","Farmácia","Mercado","Outro"];
+function tiposDoNicho(nicho){
+  /* [tipo, tipoItem, rótulo] */
+  switch(nicho){
+    case "Beleza e barbearia": return [["servico","serviço","Serviço"],["combo","combo","Combo"],["produto","produto","Produto"]];
+    case "Oficina mecânica": return [["servico","serviço","Serviço"],["produto","peça","Peça"],["combo","combo","Combo"]];
+    case "Pet shop": return [["produto","produto","Produto"],["servico","serviço","Serviço (banho, tosa…)"],["combo","combo","Combo"]];
+    case "Moda": return [["produto","peça","Peça de roupa"],["combo","combo","Combo"]];
+    case "Farmácia": return [["produto","medicamento","Medicamento"],["produto","produto","Produto"],["combo","combo","Combo"]];
+    case "Mercado": return [["produto","produto","Produto"],["combo","combo","Combo"]];
+    case "Serviços": return [["servico","serviço","Serviço"],["combo","combo","Combo"]];
+    default: return [["produto","produto","Produto"],["servico","serviço","Serviço"],["combo","combo","Combo"]];
+  }
+}
+function novaVariacao(nome){
+  return {id:"v"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),
+    nome:nome||"", tamanho:"", cor:"", preco:"", precoPromo:"", percentualPontos:"", estoque:""};
+}
+function variacoesEditorHtml(nicho){
+  var titulo=nicho==="Moda"?"Variações (tamanho / cor)"
+    :nicho==="Alimentação"?"Tamanhos (P/M/G ou nome livre)":"Variações (opcional)";
+  var ajuda=nicho==="Moda"
+    ?"Cada tamanho/cor tem seu preço, sua % de pontos e seu estoque (deixe o estoque em branco para não controlar). No caixa, o cliente escolhe a variação."
+    :nicho==="Alimentação"
+    ?"Cada tamanho tem seu preço e sua % de pontos — ex.: marmitex P, M e G, ou nome livre (\"Executiva\"). No caixa, o tamanho é obrigatório quando houver tamanhos."
+    :"Se o item tiver variações, cada uma tem preço e % próprios e o caixa pede a escolha. Sem variações, vale o preço do item.";
+  var rows=modalVariacoes.map(function(v,i){
+    var idf=function(campo,label,attrs){
+      return '<div class="field"><label>'+label+'</label><input class="input" '+attrs
+        +' value="'+esc(v[campo]==null?"":v[campo])+'" oninput="updVariacao('+i+',\''+campo+'\',this.value)"></div>';
+    };
+    var campos="";
+    if(nicho==="Moda"){
+      campos='<div class="grid2">'+idf("tamanho","Tamanho",'placeholder="P, M, G, 42…"')
+        +idf("cor","Cor",'placeholder="Preto, azul…"')+'</div>';
+    }else if(nicho==="Alimentação"){
+      campos=idf("nome","Nome do tamanho",'placeholder="P, M, G ou nome livre"');
+    }else{
+      campos='<div class="grid3">'+idf("nome","Nome",'placeholder="Nome da variação"')
+        +idf("tamanho","Tamanho",'placeholder="Opcional"')+idf("cor","Cor",'placeholder="Opcional"')+'</div>';
+    }
+    return '<div class="var-row"><div class="var-head"><b>'+esc(variacaoNomeLegivel(v)==="Variação"?"Variação "+(i+1):variacaoNomeLegivel(v))+'</b>'
+      +'<button class="btn ghost sm" type="button" style="color:var(--red)" onclick="removeVariacao('+i+')">Remover</button></div>'
+      +campos
+      +'<div class="grid3">'
+      +idf("preco","Preço (R$)",'type="number" step="0.01" min="0" placeholder="0,00"')
+      +idf("precoPromo","Promocional (R$)",'type="number" step="0.01" min="0" placeholder="Opcional"')
+      +idf("percentualPontos","Devolve (%)",'type="number" step="1" min="0" max="100" placeholder="%"')
+      +'</div>'
+      +idf("estoque","Estoque (opcional)",'type="number" step="1" min="0" placeholder="Em branco = sem controle"')
+      +'</div>';
+  }).join("");
+  return '<div class="field"><label>'+titulo+'</label><p class="hint" style="margin:0 0 .6rem">'+ajuda+'</p>'
+    +rows
+    +'<button class="btn ghost sm" type="button" onclick="addVariacao()">+ Adicionar '+(nicho==="Alimentação"?"tamanho":"variação")+'</button></div>';
+}
+function updVariacao(i,campo,valor){ if(modalVariacoes[i]) modalVariacoes[i][campo]=valor; }
+function addVariacao(){
+  modalVariacoes.push(novaVariacao(""));
+  document.getElementById("varEditor").innerHTML=variacoesEditorHtml(nichoAtual()||"Outro");
+}
+function removeVariacao(i){
+  modalVariacoes.splice(i,1);
+  document.getElementById("varEditor").innerHTML=variacoesEditorHtml(nichoAtual()||"Outro");
+}
+function adicionaisEditorHtml(){
+  var rows=modalAdicionais.map(function(a,i){
+    return '<div class="var-row"><div class="var-head"><b>Adicional '+(i+1)+'</b>'
+      +'<button class="btn ghost sm" type="button" style="color:var(--red)" onclick="removeAdicional('+i+')">Remover</button></div>'
+      +'<div class="grid2">'
+      +'<div class="field"><label>Nome</label><input class="input" placeholder="Ex.: ovo frito, queijo extra" value="'+esc(a.nome)+'" oninput="updAdicional('+i+',\'nome\',this.value)"></div>'
+      +'<div class="field"><label>Preço (R$)</label><input class="input" type="number" step="0.01" min="0" placeholder="0,00" value="'+esc(a.preco==null?"":a.preco)+'" oninput="updAdicional('+i+',\'preco\',this.value)"></div>'
+      +'</div></div>';
+  }).join("");
+  return '<div class="field"><label>Adicionais (opcional)</label>'
+    +'<p class="hint" style="margin:0 0 .6rem">No caixa, o cliente pode somar adicionais ao item — o total entra na conta dos pontos.</p>'
+    +rows
+    +'<button class="btn ghost sm" type="button" onclick="addAdicional()">+ Adicionar adicional</button></div>';
+}
+function updAdicional(i,campo,valor){ if(modalAdicionais[i]) modalAdicionais[i][campo]=valor; }
+function addAdicional(){
+  modalAdicionais.push({nome:"",preco:""});
+  document.getElementById("adicEditor").innerHTML=adicionaisEditorHtml();
+}
+function removeAdicional(i){
+  modalAdicionais.splice(i,1);
+  document.getElementById("adicEditor").innerHTML=adicionaisEditorHtml();
+}
+function onTipoItemChange(){
+  var sel=document.getElementById("iTipoItem");
+  if(sel && sel.value==="marmitex" && !modalVariacoes.length){
+    var preco=document.getElementById("iPrice").value, pct=document.getElementById("iPct").value;
+    modalVariacoes=["P","M","G"].map(function(n){
+      var v=novaVariacao(n); v.preco=preco; v.percentualPontos=pct; return v; });
+    var box=document.getElementById("varEditor");
+    if(box) box.innerHTML=variacoesEditorHtml("Alimentação");
+    toast("Tamanhos P, M e G criados — ajuste o preço e a % de cada um (ou renomeie/remova).");
+  }
+}
+function camposItemNichoHtml(nicho,it,s){
+  var v=function(x){ return it?esc(x==null?"":x):""; };
+  switch(nicho){
+    case "Beleza e barbearia":
+      return '<div class="grid2"><div class="field"><label for="iDuracao">Duração (min)</label>'
+        +'<input class="input" id="iDuracao" type="number" step="5" min="0" value="'+v(it&&it.duracaoMin||"")+'" placeholder="Ex.: 40"></div>'
+        +'<div class="field"><label for="iProfissionais">Profissionais deste serviço</label>'
+        +'<input class="input" id="iProfissionais" value="'+esc(it?it.profissionais.join(", "):"")+'" placeholder="Ex.: Ana, Bruno">'
+        +'<p class="hint">Separe por vírgula.'
+        +((s.profissionaisLoja||[]).length?" Da loja: "+esc(s.profissionaisLoja.join(", "))+".":" Cadastre a equipe em “Minha vitrine”.")
+        +'</p></div></div>';
+    case "Alimentação":
+      return '<div class="field"><label for="iTempoPreparo">Tempo de preparo (min)</label>'
+        +'<input class="input" id="iTempoPreparo" type="number" step="1" min="0" value="'+v(it&&it.tempoPreparoMin||"")+'" placeholder="Ex.: 25">'
+        +'<p class="hint">Entrega/retirada e taxa ficam em “Minha vitrine”.</p></div>';
+    case "Oficina mecânica":
+      return '<div class="grid3"><div class="field"><label for="iGarantiaDias">Garantia (dias)</label>'
+        +'<input class="input" id="iGarantiaDias" type="number" step="1" min="0" value="'+v(it&&it.garantiaDias||"")+'" placeholder="Ex.: 90"></div>'
+        +'<div class="field"><label for="iGarantiaKm">Garantia (km)</label>'
+        +'<input class="input" id="iGarantiaKm" type="number" step="1" min="0" value="'+v(it&&it.garantiaKm||"")+'" placeholder="Ex.: 5000"></div>'
+        +'<div class="field"><label for="iTempoEstimado">Tempo estimado</label>'
+        +'<input class="input" id="iTempoEstimado" value="'+v(it&&it.tempoEstimado)+'" placeholder="Ex.: 2 horas"></div></div>';
+    case "Pet shop":
+      return '<div class="field"><label for="iPorte">Porte do pet (quando for serviço)</label>'
+        +'<select class="input" id="iPorte"><option value="">Todos os portes</option>'
+        +["Pequeno","Médio","Grande"].map(function(p){
+          return '<option'+(it&&it.porte===p?" selected":"")+'>'+p+'</option>'; }).join("")
+        +'</select><p class="hint">Para produto, deixe “Todos os portes”.</p></div>';
+    case "Farmácia":
+      return '<div class="field"><label for="iApresentacao">Apresentação</label>'
+        +'<input class="input" id="iApresentacao" value="'+v(it&&it.apresentacao)+'" placeholder="Ex.: caixa com 20 comprimidos, 500 mg"></div>'
+        +'<div class="toggle-row" style="margin-bottom:1rem"><div><b>Exige receita</b><br>'
+        +'<span class="small muted">⚠️ O cliente vê o aviso “Exige receita” no Shopping.</span></div>'
+        +'<label class="switch"><input type="checkbox" id="iExigeReceita" '+(it&&it.exigeReceita?"checked":"")+'><span class="track"></span></label></div>';
+    case "Mercado":
+      return '<div class="grid3"><div class="field"><label for="iUnidade">Unidade</label>'
+        +'<select class="input" id="iUnidade">'
+        +["un","kg","L"].map(function(u){
+          return '<option'+(it&&it.unidade===u?" selected":"")+'>'+u+'</option>'; }).join("")
+        +'</select></div>'
+        +'<div class="field"><label for="iEstoque">Estoque</label>'
+        +'<input class="input" id="iEstoque" type="number" step="1" min="0" value="'+v(it?it.estoque:"")+'" placeholder="Opcional">'
+        +'<p class="hint">Em branco = sem controle. Venda no caixa baixa 1.</p></div>'
+        +'<div class="field"><label for="iCodigoBarras">Código de barras</label>'
+        +'<input class="input" id="iCodigoBarras" value="'+v(it&&it.codigoBarras)+'" placeholder="Opcional"></div></div>';
+    case "Serviços":
+      return '<div class="grid2"><div class="field"><label for="iDuracao">Duração (min)</label>'
+        +'<input class="input" id="iDuracao" type="number" step="5" min="0" value="'+v(it&&it.duracaoMin||"")+'" placeholder="Ex.: 60"></div>'
+        +'<div class="field"><label for="iAtendimento">Atendimento</label>'
+        +'<select class="input" id="iAtendimento">'
+        +[["local","No local"],["domicílio","A domicílio"],["local e domicílio","No local e a domicílio"]]
+          .map(function(o){ return '<option value="'+o[0]+'"'+(it&&it.atendimento===o[0]?" selected":"")+'>'+o[1]+'</option>'; }).join("")
+        +'</select></div></div>'
+        +'<div class="field"><label for="iProfissionais">Profissionais (opcional)</label>'
+        +'<input class="input" id="iProfissionais" value="'+esc(it?it.profissionais.join(", "):"")+'" placeholder="Ex.: Ana, Bruno"></div>'
+        +'<div class="toggle-row" style="margin-bottom:1rem"><div><b>Sob orçamento</b><br>'
+        +'<span class="small muted">Preço a combinar — pode deixar o preço em 0.</span></div>'
+        +'<label class="switch"><input type="checkbox" id="iSobOrcamento" '+(it&&it.sobOrcamento?"checked":"")+'><span class="track"></span></label></div>';
+    default: return "";
+  }
+}
 function openItemModal(id){
-  var s=store(), it=id?findItem(id):null;
+  var s=store(), it=id?findItem(id):null, nicho=nichoAtual(s)||"Outro";
   modalImgChoice=it?it.img:""; modalImgData=""; modalImgPreview="";
-  var types=["Produto","Serviço","Combo"];
-  openModal('<h3>'+(it?"Editar item":"Novo item / combo")+'</h3>'
+  modalVariacoes=it?itemVariacoes(it).map(function(v){ return Object.assign({},v); }):[];
+  modalAdicionais=it?itemAdicionais(it).map(function(a){ return Object.assign({},a); }):[];
+  var tipoItemAtual=it?it.tipoItem:"";
+  if(nicho==="Alimentação" && !it){
+    tipoItemAtual="marmitex";
+    modalVariacoes=["P","M","G"].map(function(n){
+      var v=novaVariacao(n); v.percentualPontos=s.rules.defaultPct; return v; });
+  }
+  if(nicho==="Moda" && !it){
+    var v0=novaVariacao(""); v0.percentualPontos=s.rules.defaultPct; modalVariacoes=[v0];
+  }
+  if(nicho==="Alimentação" && it && tipoItemAtual==="marmitex" && !modalVariacoes.length){
+    modalVariacoes=["P","M","G"].map(function(n){
+      var v=novaVariacao(n); v.preco=it.price; v.percentualPontos=it.pct; return v; });
+  }
+  var mostrarVar=NICHOS_COM_VARIACOES.indexOf(nicho)>=0||modalVariacoes.length>0;
+  var mostrarAdic=nicho==="Alimentação"||modalAdicionais.length>0;
+  var rotulos={
+    "Beleza e barbearia":["Nome do serviço","O que está incluído, produtos usados…"],
+    "Moda":["Nome da peça","Tecido, caimento, detalhes…"],
+    "Alimentação":["Nome no cardápio","Ingredientes, acompanha o quê…"],
+    "Oficina mecânica":["Nome do serviço ou peça","O que está incluído…"],
+    "Pet shop":["Nome do produto ou serviço","Detalhes para o tutor…"],
+    "Farmácia":["Nome do item","Para que serve, observações…"],
+    "Mercado":["Nome do produto","Marca, peso, detalhes…"],
+    "Serviços":["Nome do serviço","O que está incluído…"]
+  }[nicho]||["Nome","O que está incluído"];
+  var campoTipo;
+  if(nicho==="Alimentação"){
+    campoTipo='<div class="field"><label for="iTipoItem">Tipo no cardápio</label>'
+      +'<select class="input" id="iTipoItem" onchange="onTipoItemChange()">'
+      +[["marmitex","Marmitex"],["prato","Prato"],["lanche","Lanche"],["bebida","Bebida"],["sobremesa","Sobremesa"]]
+        .map(function(o){ return '<option value="'+o[0]+'"'+(tipoItemAtual===o[0]?" selected":"")+'>'+o[1]+'</option>'; }).join("")
+      +'</select></div>';
+  }else{
+    campoTipo='<div class="field"><label for="iType">Tipo</label><select class="input" id="iType">'
+      +tiposDoNicho(nicho).map(function(t){
+          var sel=it?(tipoItemAtual?t[1]===tipoItemAtual:t[0]===it.tipoRaw):false;
+          return '<option value="'+t[0]+"|"+t[1]+'"'+(sel?" selected":"")+'>'+t[2]+'</option>'; }).join("")
+      +'</select></div>';
+  }
+  openModal('<h3>'+(it?"Editar item":"Novo item")+' <span class="badge gray">'+esc(nicho)+'</span></h3>'
     +'<div id="itemError" class="alert error hidden"></div>'
     +'<form onsubmit="return saveItem(event,'+(it?"'"+it.id+"'":"null")+')">'
-    +'<div class="field"><label for="iName">Nome</label><input class="input" id="iName" value="'+(it?esc(it.name):"")+'" placeholder="Nome do produto, serviço ou combo"></div>'
-    +'<div class="field"><label for="iDesc">Descrição</label><textarea class="input" id="iDesc" placeholder="O que está incluído">'+(it?esc(it.desc):"")+'</textarea></div>'
+    +'<div class="field"><label for="iName">'+rotulos[0]+'</label><input class="input" id="iName" value="'+(it?esc(it.name):"")+'" placeholder="'+rotulos[0]+'"></div>'
+    +'<div class="field"><label for="iDesc">Descrição</label><textarea class="input" id="iDesc" placeholder="'+rotulos[1]+'">'+(it?esc(it.desc):"")+'</textarea></div>'
+    +campoTipo
+    +camposItemNichoHtml(nicho,it,s)
     +'<div class="grid3">'
-    +'<div class="field"><label for="iPrice">Preço (R$)</label><input class="input" id="iPrice" type="number" step="0.01" min="0" value="'+(it?it.price:"")+'" placeholder="0,00"></div>'
+    +'<div class="field"><label for="iPrice">Preço (R$)'+(mostrarVar?" — base":"")+'</label><input class="input" id="iPrice" type="number" step="0.01" min="0" value="'+(it?it.price:"")+'" placeholder="0,00">'
+    +(mostrarVar?'<p class="hint">Com variações/tamanhos, a vitrine mostra “a partir de” o menor preço deles.</p>':"")+'</div>'
     +'<div class="field"><label for="iPromo">Preço promocional (R$)</label><input class="input" id="iPromo" type="number" step="0.01" min="0" value="'+(it&&it.promo?it.promo:"")+'" placeholder="Opcional"></div>'
     +'<div class="field"><label for="iPct">Devolve em pontos (%)</label><input class="input" id="iPct" type="number" step="1" min="0" max="100" value="'+(it?it.pct:s.rules.defaultPct)+'">'
-    +'<p class="hint">Sua % padrão sugerida é '+s.rules.defaultPct+'%, mas cada item pode ter a sua.</p></div></div>'
-    +'<div class="grid2"><div class="field"><label for="iType">Tipo</label><select class="input" id="iType">'
-    + types.map(function(t){return '<option'+(it&&it.type===t?" selected":"")+'>'+t+'</option>';}).join("")+'</select></div>'
+    +'<p class="hint">Sua % padrão sugerida é '+s.rules.defaultPct+'%, mas cada item'+(mostrarVar?"/variação":"")+' pode ter a sua.</p></div></div>'
+    +(mostrarVar?'<div id="varEditor">'+variacoesEditorHtml(nicho)+'</div>':"")
+    +(mostrarAdic?'<div id="adicEditor">'+adicionaisEditorHtml()+'</div>':"")
     +'<div class="field"><label>Visível no Shopping</label><div class="toggle-row" style="padding:.55rem .9rem"><span class="small"><b>Item ativo</b></span>'
-    +'<label class="switch"><input type="checkbox" id="iActive" '+(!it||it.active?"checked":"")+'><span class="track"></span></label></div></div></div>'
+    +'<label class="switch"><input type="checkbox" id="iActive" '+(!it||it.active?"checked":"")+'><span class="track"></span></label></div></div>'
     +'<div class="field"><label>Foto do item — opcional</label>'
     +'<div id="itemImgError" class="alert error hidden"></div>'
     +'<div id="itemImgBox">'+itemImgBoxHtml()+'</div>'
@@ -1809,31 +2233,123 @@ function removeItemImg(){
 async function saveItem(ev,id){
   ev.preventDefault();
   hideEl("itemError");
+  var s=store(), nicho=nichoAtual(s)||"Outro", antigo=id?findItem(id):null;
   var name=document.getElementById("iName").value.trim();
   var price=parseFloat(document.getElementById("iPrice").value);
   var promoRaw=document.getElementById("iPromo").value;
   var promo=promoRaw===""?null:parseFloat(promoRaw);
   var pct=parseFloat(document.getElementById("iPct").value);
   if(!name){ showError("itemError","Dê um nome ao item."); return false; }
-  if(!(price>0)){ showError("itemError","Informe um preço maior que zero."); return false; }
-  if(promo!=null && !(promo>0 && promo<price)){ showError("itemError","O preço promocional precisa ser menor que o preço normal (ou deixe em branco)."); return false; }
   if(!(pct>=0 && pct<=100)){ showError("itemError","A % de pontos precisa estar entre 0 e 100."); return false; }
-  var tipoLabel=document.getElementById("iType").value;
-  var tipo=tipoLabel==="Combo"?"combo":(tipoLabel==="Serviço"?"servico":"produto");
+  var tipo="produto", tipoItem="";
+  var selTipoItem=document.getElementById("iTipoItem");
+  if(selTipoItem){ tipo="produto"; tipoItem=selTipoItem.value; }
+  else{
+    var partes=document.getElementById("iType").value.split("|");
+    tipo=partes[0]; tipoItem=partes[1]||"";
+  }
+  var sobOrc=document.getElementById("iSobOrcamento");
+  sobOrc=!!(sobOrc&&sobOrc.checked);
+  /* variações: linhas totalmente vazias são descartadas; o resto é validado */
+  var mostrarVar=NICHOS_COM_VARIACOES.indexOf(nicho)>=0||(antigo&&itemVariacoes(antigo).length>0);
+  var variacoes=null;
+  if(mostrarVar){
+    variacoes=[];
+    for(var i=0;i<modalVariacoes.length;i++){
+      var mv=modalVariacoes[i];
+      var rotulo=String(mv.nome||mv.tamanho||mv.cor||"").trim();
+      var vPreco=parseFloat(mv.preco);
+      if(!rotulo && !(vPreco>0)) continue;
+      if(nicho==="Moda" && !String(mv.tamanho||"").trim()){
+        showError("itemError","Informe o tamanho de cada variação da peça (ex.: P, M, G, 42)."); return false; }
+      if(nicho==="Alimentação" && !String(mv.nome||"").trim()){
+        showError("itemError","Informe o nome de cada tamanho (P, M, G ou nome livre)."); return false; }
+      if(!(vPreco>0)){
+        showError("itemError","Informe o preço da variação/tamanho “"+(rotulo||(i+1))+"”."); return false; }
+      var vPromo=(mv.precoPromo===""||mv.precoPromo==null)?null:parseFloat(mv.precoPromo);
+      if(vPromo!=null && !(vPromo>0 && vPromo<vPreco)){
+        showError("itemError","O preço promocional da variação “"+rotulo+"” precisa ser menor que o preço dela (ou deixe em branco)."); return false; }
+      var vPct=(mv.percentualPontos===""||mv.percentualPontos==null)?pct:parseFloat(mv.percentualPontos);
+      if(!(vPct>=0 && vPct<=100)){
+        showError("itemError","A % de pontos da variação “"+rotulo+"” precisa estar entre 0 e 100."); return false; }
+      var vEstoque=(mv.estoque===""||mv.estoque==null)?null:parseInt(mv.estoque,10);
+      if(vEstoque!=null && !(vEstoque>=0)){
+        showError("itemError","O estoque da variação “"+rotulo+"” não pode ser negativo."); return false; }
+      variacoes.push({id:mv.id||("v"+(i+1)), nome:String(mv.nome||"").trim(),
+        tamanho:String(mv.tamanho||"").trim(), cor:String(mv.cor||"").trim(),
+        preco:cents(vPreco), precoPromo:vPromo==null?null:cents(vPromo),
+        percentualPontos:vPct, estoque:vEstoque});
+    }
+    if(nicho==="Alimentação" && tipoItem==="marmitex" && !variacoes.length){
+      showError("itemError","Marmitex precisa de pelo menos um tamanho (P, M, G ou nome livre), cada um com preço e %."); return false; }
+  }
+  var mostrarAdic=nicho==="Alimentação"||(antigo&&itemAdicionais(antigo).length>0);
+  var adicionais=null;
+  if(mostrarAdic){
+    adicionais=[];
+    for(var j=0;j<modalAdicionais.length;j++){
+      var ma=modalAdicionais[j], aNome=String(ma.nome||"").trim();
+      var aPreco=parseFloat(ma.preco);
+      if(!aNome && !(aPreco>0)) continue;
+      if(!aNome){ showError("itemError","Dê um nome a cada adicional (ou remova a linha)."); return false; }
+      if(!(aPreco>=0)){ showError("itemError","Informe o preço do adicional “"+aNome+"” (pode ser 0)."); return false; }
+      adicionais.push({nome:aNome, preco:cents(aPreco)});
+    }
+  }
+  if(variacoes && variacoes.length){
+    /* preço/% base da vitrine = menor variação (o lojista manda nos valores) */
+    var menor=variacoes.slice().sort(function(a,b){ return variacaoPreco(a)-variacaoPreco(b); })[0];
+    price=menor.preco; promo=menor.precoPromo; pct=menor.percentualPontos;
+  }else{
+    if(!(price>0) && !sobOrc){ showError("itemError","Informe um preço maior que zero."); return false; }
+    if(!(price>=0)) price=0;
+    if(promo!=null && !(promo>0 && promo<price)){
+      showError("itemError","O preço promocional precisa ser menor que o preço normal (ou deixe em branco)."); return false; }
+  }
   var ref=id?doc(db,"lojas",currentUser.uid,"catalogo",id)
             :doc(collection(db,"lojas",currentUser.uid,"catalogo"));
   var fotoUrl=modalImgData||modalImgChoice||"";
   var btn=document.getElementById("iSaveBtn"); if(btn) btn.disabled=true;
   var data={nome:name, descricao:document.getElementById("iDesc").value.trim(), tipo:tipo,
+    tipoItem:tipoItem,
     preco:cents(price), precoPromo:promo==null?null:cents(promo), percentualPontos:pct,
     fotoUrl:fotoUrl, ativo:document.getElementById("iActive").checked,
     promocao:promo!=null, atualizadoEm:serverTimestamp()};
+  /* campos do nicho atual são autoritativos (limpar limpa); campos de outro
+     nicho não entram no update — dado antigo de outro nicho não é apagado */
+  if(variacoes) data.variacoes=variacoes;
+  if(adicionais) data.adicionais=adicionais;
+  var el;
+  if((el=document.getElementById("iDuracao"))) data.duracaoMin=Math.max(0,parseInt(el.value,10)||0);
+  if((el=document.getElementById("iProfissionais"))) data.profissionais=parseListaNomes(el.value);
+  if((el=document.getElementById("iTempoPreparo"))) data.tempoPreparoMin=Math.max(0,parseInt(el.value,10)||0);
+  if((el=document.getElementById("iGarantiaDias"))) data.garantiaDias=Math.max(0,parseInt(el.value,10)||0);
+  if((el=document.getElementById("iGarantiaKm"))) data.garantiaKm=Math.max(0,parseInt(el.value,10)||0);
+  if((el=document.getElementById("iTempoEstimado"))) data.tempoEstimado=el.value.trim();
+  if((el=document.getElementById("iPorte"))) data.porte=(tipoItem==="serviço")?el.value:"";
+  if((el=document.getElementById("iApresentacao"))) data.apresentacao=el.value.trim();
+  if((el=document.getElementById("iExigeReceita"))) data.exigeReceita=el.checked;
+  if((el=document.getElementById("iUnidade"))) data.unidade=el.value;
+  if((el=document.getElementById("iEstoque")))
+    data.estoque=el.value===""?null:Math.max(0,parseInt(el.value,10)||0);
+  if((el=document.getElementById("iCodigoBarras"))) data.codigoBarras=el.value.trim();
+  if((el=document.getElementById("iAtendimento"))) data.atendimento=el.value;
+  if(document.getElementById("iSobOrcamento")) data.sobOrcamento=sobOrc;
   try{
     if(id) await updateDoc(ref, data);
     else { data.criadoEm=serverTimestamp(); await setDoc(ref, data); }
     var mapped=mapItem(ref.id, data);
-    if(id){ var it=findItem(id); Object.keys(mapped).forEach(function(k){it[k]=mapped[k];}); }
-    else store().catalog.push(mapped);
+    if(antigo){
+      /* preserva localmente o que não foi gravado (campos de outro nicho) */
+      [["variacoes","variacoes"],["adicionais","adicionais"],["duracaoMin","duracaoMin"],
+       ["profissionais","profissionais"],["garantiaDias","garantiaDias"],["garantiaKm","garantiaKm"],
+       ["tempoEstimado","tempoEstimado"],["unidade","unidade"],["estoque","estoque"],
+       ["codigoBarras","codigoBarras"],["porte","porte"],["exigeReceita","exigeReceita"],
+       ["tempoPreparoMin","tempoPreparoMin"],["atendimento","atendimento"],
+       ["sobOrcamento","sobOrcamento"],["apresentacao","apresentacao"]]
+      .forEach(function(par){ if(!(par[0] in data)) mapped[par[1]]=antigo[par[1]]; });
+      Object.keys(mapped).forEach(function(k){ antigo[k]=mapped[k]; });
+    }else store().catalog.push(mapped);
     modalImgData=""; modalImgPreview="";
     closeModal(); renderPortal();
     toast(id? name+" atualizado no Shopping." : name+" adicionado ao catálogo e já aparece no Shopping!");
@@ -2325,12 +2841,31 @@ function goCadastrarNovo(){
 }
 
 /* ================= venda no caixa ================= */
+function variacaoSelecionada(item){
+  var vs=itemVariacoes(item);
+  for(var i=0;i<vs.length;i++) if(vs[i].id===caixa.variacaoId) return vs[i];
+  return null;
+}
+function adicionaisSelecionados(item){
+  var ads=itemAdicionais(item);
+  return (caixa.adicionaisSel||[]).filter(function(i){ return ads[i]; })
+    .map(function(i){ return ads[i]; });
+}
 function saleCalc(){
   var s=store(), r=s.rules;
   var client=caixa.clientId?clientById(caixa.clientId):null;
   var item=caixa.itemId?findItem(caixa.itemId):null;
   if(!client||!item) return null;
-  var price=itemPrice(item);
+  var vs=itemVariacoes(item), variacao=variacaoSelecionada(item);
+  var faltaVariacao=vs.length>0 && !variacao;
+  var adicionais=adicionaisSelecionados(item);
+  var base=variacao?variacaoPreco(variacao):itemPrice(item);
+  var totalAdicionais=cents(adicionais.reduce(function(a,x){ return a+x.preco; },0));
+  var price=cents(base+totalAdicionais);
+  var pct=variacao&&variacao.percentualPontos!=null?variacao.percentualPontos:item.pct;
+  var esgotado=variacao
+    ? (variacao.estoque!=null && variacao.estoque<=0)
+    : (!vs.length && item.estoque!=null && item.estoque<=0);
   var limiteCompra=cents(price*r.maxPctPerPurchase/100);
   var tetoRestante=capRemaining(s);
   var desconto=0, motivo="";
@@ -2339,9 +2874,13 @@ function saleCalc(){
   else if(tetoRestante<=0) motivo="Seu teto mensal de desconto já foi atingido — pontos voltam a valer no mês que vem.";
   else desconto=cents(Math.min(client.balance,limiteCompra,tetoRestante));
   var pagar=cents(price-desconto);
-  var novos=cents(pagar*item.pct/100);
+  var novos=cents(pagar*pct/100);
   var saldoFinal=cents(client.balance-desconto+novos);
-  return {client:client,item:item,price:price,limiteCompra:limiteCompra,tetoRestante:tetoRestante,
+  return {client:client,item:item,variacao:variacao,
+          variacaoNome:variacao?variacaoNomeLegivel(variacao):"",
+          adicionais:adicionais,totalAdicionais:totalAdicionais,base:base,
+          faltaVariacao:faltaVariacao,esgotado:esgotado,pct:pct,
+          price:price,limiteCompra:limiteCompra,tetoRestante:tetoRestante,
           desconto:desconto,motivo:motivo,pagar:pagar,novos:novos,saldoFinal:saldoFinal};
 }
 function viewCaixa(){
@@ -2362,34 +2901,73 @@ function viewCaixa(){
         +'<button class="btn" type="button" onclick="goView(\'clientes\')">Cadastrar cliente</button></div>');
   var activeItems=s.catalog.filter(function(i){return i.active;});
   var itemPicks=activeItems.length? activeItems.map(function(it){
-    var p=itemPrice(it);
-    var thumb=it.img?'<img src="'+esc(it.img)+'" alt="">':'<span class="img-ph" aria-hidden="true">'+uploadIcon(22)+'</span>';
+    var vs=itemVariacoes(it), thumb=it.img?'<img src="'+esc(it.img)+'" alt="">':'<span class="img-ph" aria-hidden="true">'+uploadIcon(22)+'</span>';
+    var sub=vs.length
+      ? "a partir de "+money(itemPrecoAPartir(it))+" • "+vs.length+(nichoAtual(s)==="Alimentação"?" tamanhos":" variações")
+      : (it.promo?'<s>'+money(it.price)+'</s> ':'')+money(itemPrice(it))+" • devolve "+it.pct+"%"
+        +(it.estoque!=null?" • estoque "+it.estoque:"");
     return '<button type="button" class="pick'+(caixa.itemId===it.id?" sel":"")+'" onclick="pickItem(\''+it.id+'\')">'
       +thumb+'<span class="grow"><b>'+esc(it.name)+'</b>'
-      +'<span class="small muted">'+(it.promo?'<s>'+money(it.price)+'</s> ':'')+money(p)+' • devolve '+it.pct+'%</span></span>'
-      +(it.type==="Combo"?'<span class="badge amber">Combo</span>':'')+'</button>';
+      +'<span class="small muted">'+sub+'</span></span>'
+      +(itemEsgotado(it)?'<span class="badge red">Esgotado</span>'
+        :(it.type==="Combo"?'<span class="badge amber">Combo</span>':""))+'</button>';
   }).join("") : '<div class="empty-state" style="padding:1.4rem 1rem"><h3>Nenhum item no catálogo</h3>'
     +'<p>Adicione um produto, serviço ou combo ao catálogo para poder vender aqui.</p>'
     +'<button class="btn" type="button" onclick="goView(\'catalogo\')">Adicionar item</button></div>';
+  var selItem=caixa.itemId?findItem(caixa.itemId):null;
+  var opcoesHtml="";
+  if(selItem && itemVariacoes(selItem).length){
+    opcoesHtml+='<div class="card"><h3>2b. Escolha '+(nichoAtual(s)==="Alimentação"?"o tamanho":"a variação")+' *</h3>'
+      +'<div class="pick-list">'+itemVariacoes(selItem).map(function(v){
+          var esg=v.estoque!=null&&v.estoque<=0;
+          return '<button type="button" class="pick'+(caixa.variacaoId===v.id?" sel":"")+'" '
+            +(esg?"disabled":"")+' onclick="pickVariacao(\''+esc(v.id)+'\')">'
+            +'<span class="grow"><b>'+esc(variacaoNomeLegivel(v))+'</b>'
+            +'<span class="small muted">'+(v.precoPromo?'<s>'+money(v.preco)+'</s> ':'')+money(variacaoPreco(v))
+            +' • devolve '+(v.percentualPontos!=null?v.percentualPontos:selItem.pct)+'%'
+            +(v.estoque!=null?" • estoque "+v.estoque:"")+'</span></span>'
+            +(esg?'<span class="badge red">Esgotado</span>':"")+'</button>';
+        }).join("")+'</div></div>';
+  }
+  if(selItem && itemAdicionais(selItem).length){
+    opcoesHtml+='<div class="card"><h3>Adicionais</h3>'
+      +itemAdicionais(selItem).map(function(a,i){
+          var marcado=(caixa.adicionaisSel||[]).indexOf(i)>=0;
+          return '<label class="check-row"><input type="checkbox" '+(marcado?"checked":"")
+            +' onchange="toggleAdicionalCaixa('+i+',this.checked)">'
+            +'<span class="grow">'+esc(a.nome)+'</span><b>+ '+money(a.preco)+'</b></label>';
+        }).join("")+'</div>';
+  }
   var calc=saleCalc(), r=s.rules;
   var receipt;
   if(!calc){
     receipt='<div class="receipt"><p class="muted" style="margin:0">Selecione o <b>cliente</b> e o <b>item</b> ao lado. '
       +'A conta aparece aqui, passo a passo: desconto dentro dos seus limites, valor a pagar e pontos novos.</p></div>';
+  }else if(calc.faltaVariacao){
+    receipt='<div class="receipt"><p class="muted" style="margin:0">Escolha '
+      +(nichoAtual(s)==="Alimentação"?"o <b>tamanho</b>":"a <b>variação</b>")
+      +' de <b>'+esc(calc.item.name)+'</b> ao lado — cada um tem seu preço e sua % de pontos. A conta aparece aqui.</p></div>';
   }else{
     receipt='<div class="receipt">'
-      +'<div class="line"><span>'+esc(calc.item.name)+(calc.item.promo?" (promoção)":"")+'</span><b>'+money(calc.price)+'</b></div>'
+      +'<div class="line"><span>'+esc(calc.item.name)
+      +(calc.variacaoNome?" — "+esc(calc.variacaoNome):"")
+      +(!calc.variacao&&calc.item.promo?" (promoção)":"")+'</span><b>'+money(calc.base)+'</b></div>'
+      +calc.adicionais.map(function(a){
+          return '<div class="line"><span>+ '+esc(a.nome)+'</span><b>'+money(a.preco)+'</b></div>'; }).join("")
+      +(calc.adicionais.length?'<div class="line"><span>Total da compra</span><b>'+money(calc.price)+'</b></div>':"")
+      +(calc.esgotado?'<p class="note" style="color:var(--red);font-weight:800">Item esgotado — venda bloqueada até repor o estoque no catálogo.</p>':"")
       +'<div class="line"><span>Saldo de pontos de '+esc(calc.client.name.split(" ")[0])+'</span><b>'+money(calc.client.balance)+'</b></div>'
       +'<div class="line"><span>Limite por compra ('+r.maxPctPerPurchase+'% de '+money(calc.price)+')</span><b>'+money(calc.limiteCompra)+'</b></div>'
       +'<div class="line"><span>Seu teto mensal restante</span><b>'+money(calc.tetoRestante)+'</b></div>'
-      +(calc.motivo?'<p class="note">'+esc(calc.motivo)+'</p>':'')
+      +(calc.motivo?'<p class="note">'+esc(calc.motivo)+'</p>':"")
       +'<div class="line"><span>Desconto usando pontos</span><b>− '+money(calc.desconto)+'</b></div>'
       +'<div class="line total"><span>Valor a pagar</span><b>'+money(calc.pagar)+'</b></div>'
-      +'<div class="line"><span>Pontos novos ('+calc.item.pct+'% sobre '+money(calc.pagar)+')</span><b>+ '+money(calc.novos)+'</b></div>'
+      +'<div class="line"><span>Pontos novos ('+calc.pct+'% sobre '+money(calc.pagar)+')</span><b>+ '+money(calc.novos)+'</b></div>'
       +'<div class="line"><span>Saldo final do cliente</span><b>'+money(calc.saldoFinal)+'</b></div>'
       +'<p class="note">Conta: desconto é o menor valor entre saldo, limite por compra e teto restante. '
       +'Pontos novos incidem sobre o valor efetivamente pago e valem por '+r.validityDays+' dias.</p></div>';
   }
+  var podeConfirmar=calc&&!calc.faltaVariacao&&!calc.esgotado;
   return head("Venda no caixa","Registre a compra, aplique o desconto em pontos dentro das suas regras e credite os pontos novos.")
   +'<div class="split"><div class="section-gap">'
   + '<div class="card"><h3>1. Quem está comprando?</h3>'
@@ -2397,6 +2975,7 @@ function viewCaixa(){
   +   '<p class="hint">Cliente de outra loja da rede? Ache ele em “Buscar cliente” e toque em “Registrar venda”.</p></div>'
   +   '<div class="pick-list">'+clientPicks+'</div></div>'
   + '<div class="card"><h3>2. O que ele comprou?</h3><div class="pick-list">'+itemPicks+'</div></div>'
+  + opcoesHtml
   +'</div><div class="card sticky"><h3>3. Conta da venda</h3>'
   + '<div id="caixaError" class="alert error hidden"></div>'
   + '<div class="toggle-row" style="margin-bottom:1rem"><div><b>Usar pontos nesta compra</b><br>'
@@ -2405,7 +2984,7 @@ function viewCaixa(){
   + receipt
   + (caixa.done
       ? '<div class="alert ok" style="margin:1rem 0 0">Venda registrada no sistema! Saldo do cliente, teto do mês e relatórios já foram atualizados — o cliente já vê o novo saldo no Shopping. Selecione outro item ou cliente para a próxima venda.</div>'
-      : '<button class="btn block" style="margin-top:1rem" id="confirmSaleBtn" '+(calc?"":"disabled")+' onclick="confirmSale()">Confirmar venda'+(calc?" de "+money(calc.pagar):"")+'</button>')
+      : '<button class="btn block" style="margin-top:1rem" id="confirmSaleBtn" '+(podeConfirmar?"":"disabled")+' onclick="confirmSale()">Confirmar venda'+(podeConfirmar?" de "+money(calc.pagar):"")+'</button>')
   +'</div></div>';
 }
 function refreshCaixa(){
@@ -2415,13 +2994,24 @@ function refreshCaixa(){
   el.focus(); try{ el.setSelectionRange(pos,pos); }catch(e){}
 }
 function pickClient(id){ caixa.clientId=id; caixa.done=false; renderPortal(); }
-function pickItem(id){ caixa.itemId=id; caixa.done=false; renderPortal(); }
+function pickItem(id){
+  caixa.itemId=id; caixa.variacaoId=null; caixa.adicionaisSel=[]; caixa.done=false; renderPortal();
+}
+function pickVariacao(id){ caixa.variacaoId=id; caixa.done=false; renderPortal(); }
+function toggleAdicionalCaixa(i,marcado){
+  var sel=caixa.adicionaisSel||(caixa.adicionaisSel=[]);
+  var pos=sel.indexOf(i);
+  if(marcado&&pos<0) sel.push(i);
+  if(!marcado&&pos>=0) sel.splice(pos,1);
+  caixa.done=false; renderPortal();
+}
 async function confirmSale(){
   var calc=saleCalc();
-  if(!calc||caixa.done) return;
+  if(!calc||calc.faltaVariacao||calc.esgotado||caixa.done) return;
   hideEl("caixaError");
   var btn=document.getElementById("confirmSaleBtn"); if(btn) btn.disabled=true;
   var uid=currentUser.uid, clienteId=calc.client.id, itemId=calc.item.id, usar=caixa.usePoints;
+  var variacaoId=caixa.variacaoId, adicionaisIdx=(caixa.adicionaisSel||[]).slice();
   var resultado=null;
   try{
     await runTransaction(db, async function(tx){
@@ -2434,7 +3024,38 @@ async function confirmSale(){
       if(!lojaSnap.exists()||!clienteSnap.exists()||!itemSnap.exists()) throw {code:"not-found"};
       var loja=lojaSnap.data(), cliente=clienteSnap.data(), item=itemSnap.data();
       var regras=loja.regras||{};
-      var preco=cents(item.precoPromo!=null && Number(item.precoPromo)>0 ? item.precoPromo : item.preco);
+      /* variação/tamanho e adicionais são relidos do banco dentro da transação */
+      var variacoesDb=Array.isArray(item.variacoes)?item.variacoes.map(mapVariacao):[];
+      var variacao=null, variacaoIdx=-1;
+      if(variacoesDb.length){
+        for(var i=0;i<variacoesDb.length;i++)
+          if(variacoesDb[i].id===variacaoId){ variacao=variacoesDb[i]; variacaoIdx=i; break; }
+        if(!variacao) throw {code:"variacao-invalida"};
+      }
+      var adicionaisDb=Array.isArray(item.adicionais)?item.adicionais.map(mapAdicional):[];
+      var adicionais=adicionaisIdx.filter(function(i){ return adicionaisDb[i]; })
+        .map(function(i){ return {nome:adicionaisDb[i].nome, preco:cents(adicionaisDb[i].preco)}; });
+      var base=variacao?variacaoPreco(variacao)
+        :cents(item.precoPromo!=null && Number(item.precoPromo)>0 ? item.precoPromo : item.preco);
+      var preco=cents(base+adicionais.reduce(function(a,x){ return a+x.preco; },0));
+      var pct=variacao&&variacao.percentualPontos!=null
+        ? variacao.percentualPontos : (Number(item.percentualPontos)||0);
+      /* estoque controlado: bloqueia esgotado e baixa 1 na mesma transação */
+      var baixaEstoque=null;
+      if(variacao){
+        if(variacao.estoque!=null){
+          if(variacao.estoque<=0) throw {code:"esgotado"};
+          var novasVariacoes=variacoesDb.map(function(v,i){
+            var copia=Object.assign({},v);
+            if(i===variacaoIdx) copia.estoque=v.estoque-1;
+            return copia;
+          });
+          baixaEstoque={variacoes:novasVariacoes, atualizadoEm:serverTimestamp()};
+        }
+      }else if(item.estoque!=null){
+        if(Number(item.estoque)<=0) throw {code:"esgotado"};
+        baixaEstoque={estoque:Number(item.estoque)-1, atualizadoEm:serverTimestamp()};
+      }
       var saldo=cents(cliente.saldoPontos||0);
       var mesAtual=mesRefAtual();
       var tetoUsado=regras.tetoMesRef===mesAtual ? cents(regras.tetoUsadoMes||0) : 0;
@@ -2444,16 +3065,20 @@ async function confirmSale(){
       if(usar && saldo>=(Number(regras.saldoMinimo)||0))
         desconto=cents(Math.min(saldo,limiteCompra,tetoRestante));
       var valorPago=cents(preco-desconto);
-      var pontosGanhos=cents(valorPago*(Number(item.percentualPontos)||0)/100);
+      var pontosGanhos=cents(valorPago*pct/100);
       var saldoApos=Math.max(0,cents(saldo-desconto+pontosGanhos));
+      var variacaoNome=variacao?variacaoNomeLegivel(variacao):"";
       var vendaRef=doc(collection(db,"lojas",uid,"vendas"));
       var extratoRef=doc(collection(db,"clientes",clienteId,"extrato"));
       tx.set(vendaRef,{clienteId:clienteId, clienteNome:cliente.nome||"", itemId:itemId,
-        itemNome:item.nome||"", preco:preco, descontoUsado:desconto, valorPago:valorPago,
+        itemNome:item.nome||"", variacaoNome:variacaoNome, adicionais:adicionais,
+        preco:preco, descontoUsado:desconto, valorPago:valorPago,
         pontosGanhos:pontosGanhos, criadoEm:serverTimestamp()});
       tx.set(extratoRef,{tipo:"compra", lojaId:uid, lojaNome:loja.nome||"", itemNome:item.nome||"",
+        variacaoNome:variacaoNome, adicionais:adicionais,
         valorCompra:preco, descontoUsado:desconto, pontosGanhos:pontosGanhos,
         saldoApos:saldoApos, criadoEm:serverTimestamp()});
+      if(baixaEstoque) tx.update(itemRef, baixaEstoque);
       tx.update(clienteRef,{saldoPontos:saldoApos,
         totalCompras:(cliente.totalCompras||0)+1,
         ultimaCompraEm:serverTimestamp(),
@@ -2463,17 +3088,21 @@ async function confirmSale(){
       tx.set(doc(db,"lojas",uid,"clientes",clienteId),
         {ultimaCompraEm:serverTimestamp()}, {merge:true});
       resultado={desconto:desconto, valorPago:valorPago, pontosGanhos:pontosGanhos,
-        saldoApos:saldoApos, clienteNome:cliente.nome||""};
+        saldoApos:saldoApos, clienteNome:cliente.nome||"", variacaoNome:variacaoNome};
     });
     caixa.done=true;
     await carregarDados();
     if(store().clientIds.indexOf(clienteId)<0) store().clientIds.push(clienteId);
     renderPortal();
     toast("Venda confirmada: "+resultado.clienteNome.split(" ")[0]+" pagou "+money(resultado.valorPago)
+      +(resultado.variacaoNome?" ("+resultado.variacaoNome+")":"")
       +(resultado.desconto>0?", usou "+money(resultado.desconto)+" em pontos":"")
       +" e ganhou "+money(resultado.pontosGanhos)+" em pontos.");
   }catch(e){
-    showError("caixaError", e.code==="not-found"
+    showError("caixaError",
+      e.code==="esgotado" ? "Item esgotado no estoque — a venda foi bloqueada e nada foi gravado. Reponha o estoque no catálogo."
+      : e.code==="variacao-invalida" ? "O tamanho/variação escolhido não está mais no catálogo. Selecione o item de novo — nada foi gravado."
+      : e.code==="not-found"
       ? "Cliente, item ou loja não encontrados no sistema. Recarregue a página e tente de novo."
       : traduzErro(e)+" Nada foi gravado — pode tentar de novo.");
     if(btn) btn.disabled=false;
@@ -2517,10 +3146,11 @@ function viewRelatorios(){
 Object.assign(window, {
   doLogin, doSignup, doCompleteStore, sendReset, showLogin, showForgot, showSignup,
   togglePass, logout, goView, formatCpf, maskPhoneInput, entrarNoPortal,
-  handleCoverUpload, removeCover, saveVitrine, openItemModal, toggleItem,
+  handleCoverUpload, removeCover, saveVitrine, onNichoVitrineChange, openItemModal, toggleItem,
+  updVariacao, addVariacao, removeVariacao, updAdicional, addAdicional, removeAdicional, onTipoItemChange,
   askDeleteItem, deleteItem, handleItemUpload, removeItemImg, saveItem, closeModal,
   saveRules, checkCpf, linkClient, registerClient, onBuscaInput, selectBuscaClient,
-  vincularDaBusca, goCaixaCliente, goCadastrarNovo, pickClient, pickItem, confirmSale,
+  vincularDaBusca, goCaixaCliente, goCadastrarNovo, pickClient, pickItem, pickVariacao, toggleAdicionalCaixa, confirmSale,
   refreshCaixa, refreshClientList, renderPortal,
   copiarLinkShopping, atualizarSharePhone, salvarLinkShopping,
   imprimirCartazShopping, baixarCartazShopping
