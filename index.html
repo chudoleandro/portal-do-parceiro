@@ -418,6 +418,37 @@ input[type=range]{width:100%;accent-color:var(--green);min-height:36px}
   #printPoster .poster-preview .qr-box svg{width:118mm;height:118mm;max-width:none}
   #printPoster .poster-link{font-size:13pt}
 }
+/* ---------- leitor de QR do cliente (câmera) ---------- */
+.qr-scan-btn{width:100%;min-height:56px;font-size:1.02rem;border-radius:16px;margin-bottom:.8rem}
+.qr-scan-btn svg{flex:0 0 auto}
+.qr-scan-or{display:flex;align-items:center;gap:.8rem;color:var(--muted);font-size:.82rem;font-weight:800;
+  text-transform:uppercase;letter-spacing:.05em;margin:.2rem 0 .8rem}
+.qr-scan-or::before,.qr-scan-or::after{content:"";flex:1;border-top:1.5px solid var(--line)}
+.qr-scanner{position:fixed;inset:0;height:100dvh;box-sizing:border-box;z-index:90;background:#03130d;color:#eafff4;display:flex;flex-direction:column;
+  padding:max(env(safe-area-inset-top,0px),14px) 14px calc(14px + env(safe-area-inset-bottom,0px))}
+.qr-scanner-head{display:flex;align-items:flex-start;gap:1rem;max-width:640px;width:100%;margin:0 auto}
+.qr-scanner-head h3{margin:.2rem 0 .25rem;font-size:1.25rem;color:#fff}
+.qr-scanner-head p{margin:0;color:#b9e4cd;font-weight:600;font-size:.94rem}
+.qr-scanner-close{margin-left:auto;flex:0 0 auto;width:46px;height:46px;border-radius:50%;border:1px solid rgba(255,255,255,.35);
+  background:rgba(255,255,255,.10);color:#fff;font-size:1.25rem;font-weight:800;line-height:1}
+.qr-video-wrap{position:relative;flex:1 1 0;min-height:200px;max-width:640px;width:100%;margin:14px auto;border-radius:22px;
+  overflow:hidden;background:#000;box-shadow:0 18px 44px rgba(0,0,0,.45)}
+.qr-video-wrap video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.qr-frame{position:absolute;left:50%;top:50%;width:min(72vw,330px);aspect-ratio:1;transform:translate(-50%,-50%);
+  border:3px solid rgba(255,255,255,.92);border-radius:26px;box-shadow:0 0 0 999px rgba(0,0,0,.38);pointer-events:none;
+  transition:border-color .18s,transform .18s}
+.qr-frame::after{content:"";position:absolute;left:8%;right:8%;top:50%;height:2px;background:#a8e063;
+  box-shadow:0 0 12px #a8e063;animation:qr-scan-line 1.8s ease-in-out infinite alternate}
+@keyframes qr-scan-line{from{transform:translateY(-105px)}to{transform:translateY(105px)}}
+.qr-scanner.ok .qr-frame{border-color:#a8e063;transform:translate(-50%,-50%) scale(1.04)}
+.qr-scanner-status{max-width:640px;width:100%;margin:0 auto;text-align:center;font-weight:800;min-height:1.5em}
+.qr-scanner-status.warn{color:#ffd166}
+.qr-scanner-status.ok{color:#a8e063}
+.qr-scanner-actions{display:flex;gap:.6rem;flex-wrap:wrap;max-width:640px;width:100%;margin:12px auto 0}
+.qr-scanner-actions .btn{flex:1 1 160px;min-height:50px}
+.qr-scanner-actions .btn.ghost{color:#eafff4;border-color:rgba(255,255,255,.4);background:transparent}
+@media(max-width:640px){.qr-frame{width:min(78vw,320px)}}
+
 </style>
 </head>
 <body>
@@ -563,6 +594,7 @@ input[type=range]{width:100%;accent-color:var(--green);min-height:36px}
 
 <div id="printPoster" aria-hidden="true"></div>
 <div id="modalRoot"></div>
+<div id="qrScannerRoot"></div>
 <div id="toast" role="status"></div>
 <script>
 /* Se o SDK (CDN) nao carregar, avisa em vez de deixar tela morta. */
@@ -921,7 +953,7 @@ window.addEventListener("beforeunload", function(){ if(presencaUid) gravarPresen
 document.addEventListener("visibilitychange", function(){
   if(!document.hidden && presencaUid) gravarPresencaPortal(true);
 });
-async function logout(){
+async function logout(){ fecharScannerQr();
   try{ await pararPresencaPortal(true); }catch(e){}
   hideToast();
   try{ await signOut(auth); }catch(e){}
@@ -1707,7 +1739,7 @@ function renderPortal(){
   if(currentView==="vitrine") bindVitrine();
   if(currentView==="pontos") bindPontos();
 }
-function goView(v){ currentView=v; if(presencaUid) gravarPresencaPortal(true); renderPortal(); window.scrollTo(0,0); }
+function goView(v){ fecharScannerQr(); currentView=v; if(presencaUid) gravarPresencaPortal(true); renderPortal(); window.scrollTo(0,0); }
 function head(title,sub){ return '<div class="view-head"><h2>'+title+'</h2><p>'+sub+'</p></div>'; }
 function kpi(lbl,val,sub){
   return '<div class="kpi"><div class="lbl">'+lbl+'</div><div class="val">'+val+'</div><div class="sub">'+sub+'</div></div>';
@@ -2839,13 +2871,13 @@ async function registerClient(ev){
 /* Busca por nome, telefone ou CPF na base real — nenhum dígito do CPF é exibido. */
 var buscaTimer=null;
 function onBuscaInput(el){
-  busca.query=el.value;
+  busca.query=el.value; busca.qrNaoEncontrado=false;
   clearTimeout(buscaTimer);
   buscaTimer=setTimeout(executarBusca, 350);
 }
 async function executarBusca(){
   var q=busca.query.trim(), qd=digits(q);
-  busca.error="";
+  busca.error=""; busca.qrNaoEncontrado=false;
   if(q.length<2 && qd.length<3){
     busca.results=[]; busca.searched=false; busca.searching=false;
     refreshBuscaResultados(); return;
@@ -2887,8 +2919,11 @@ async function executarBusca(){
 }
 function viewBuscar(){
   var selected=busca.selectedId?clientById(busca.selectedId):null;
-  return head("Buscar cliente","Cliente chegou no balcão? Busque pelo nome, telefone ou CPF e veja a ficha completa com o saldo de pontos na hora.")
-  +'<div class="card"><div class="search-big">'
+  return head("Buscar cliente","Cliente chegou no balcão? Escaneie o QR da carteira dele ou busque pelo nome, telefone ou CPF — a ficha completa com o saldo de pontos aparece na hora.")
+  +'<div class="card">'
+  + '<button class="btn qr-scan-btn" type="button" onclick="abrirScannerQr(\'buscar\')">'+qrIcone()+' Escanear QR do cliente</button>'
+  + '<div class="qr-scan-or">ou busque digitando</div>'
+  + '<div class="search-big">'
   + '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>'
   + '<input class="input" id="buscaInput" placeholder="Nome, telefone ou CPF do cliente" value="'+esc(busca.query)+'" autocomplete="off" oninput="onBuscaInput(this)">'
   + '</div>'
@@ -2899,6 +2934,10 @@ function viewBuscar(){
 function buscaResultadosHtml(){
   var s=store();
   if(busca.searching) return '<p class="muted" style="margin:1rem 0 0">Buscando na base da rede…</p>';
+  if(busca.qrNaoEncontrado) return '<div class="card" style="margin-top:1rem;text-align:center;box-shadow:none">'
+      +'<h3 style="margin-bottom:.4rem">QR lido, cliente não encontrado</h3>'
+      +'<p class="muted" style="margin:0 0 1rem">Esse QR não corresponde a nenhum cliente da rede. Confira se é o QR da carteira do Shopping de Pontos, busque pelo nome, telefone ou CPF — ou cadastre o cliente agora, começando zerado de pontos.</p>'
+      +'<button class="btn" type="button" onclick="goCadastrarNovo()">Cadastrar cliente novo</button></div>';
   if(busca.error) return '<div class="alert error" style="margin:1rem 0 0">'+esc(busca.error)+'</div>';
   if(busca.searched && busca.results.length){
     return '<div class="row-list" style="margin-top:1rem">'+busca.results.map(function(c){
@@ -3181,6 +3220,7 @@ function viewCaixa(){
   + '<div class="card"><h3>1. Quem está comprando?</h3>'
   +   '<div class="field"><input class="input" id="caixaSearch" placeholder="Buscar por nome ou telefone na minha lista" value="'+esc(caixa.search)+'" oninput="caixa.search=this.value;refreshCaixa()">'
   +   '<p class="hint">Cliente de outra loja da rede? Ache ele em “Buscar cliente” e toque em “Registrar venda”.</p></div>'
+  +   '<button class="btn ghost block" type="button" style="margin-bottom:.8rem" onclick="abrirScannerQr(\'caixa\')">'+qrIcone()+' Escanear QR do cliente</button>'
   +   '<div class="pick-list">'+clientPicks+'</div></div>'
   + '<div class="card"><h3>2. O que ele comprou?</h3><div class="pick-list">'+itemPicks+'</div></div>'
   + opcoesHtml
@@ -3350,6 +3390,285 @@ function viewRelatorios(){
   +'</div>';
 }
 
+
+/* ================= leitor de QR do cliente pela câmera ================= */
+/* A carteira do Shopping codifica o ID do cliente na rede (nunca o CPF).
+   Escanear é atalho da mesma busca: a ficha aberta é a de sempre, sem CPF. */
+var qrScan={stream:null,raf:0,timer:0,detector:null,canvas:null,ctx:null,ativo:false,
+  origem:"buscar",devices:[],deviceIdx:-1,ultimoInvalido:"",ultimoInvalidoEm:0,buscando:false,focoAnterior:null};
+var jsQrPromise=null;
+function qrIcone(){
+  return '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    +'<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/>'
+    +'<rect x="7" y="7" width="4" height="4" rx="1"/><rect x="13" y="13" width="4" height="4" rx="1"/><path d="M13 7h4v4M7 13v4h4"/></svg>';
+}
+/* Aceita: ID puro da carteira, código SP-XXXXXX da ficha, link com o ID
+   (?cliente=, ?id=, #cliente/ID, /cliente/ID) ou JSON com clienteId/id.
+   Qualquer outra coisa (Pix, link qualquer, texto) é recusada. */
+function extrairIdClienteQr(texto){
+  var t=String(texto||"").trim();
+  if(!t) return null;
+  var mSp=t.match(/\bSP-([A-Za-z0-9]{6})\b/i);
+  if(mSp && t.replace(mSp[0],"").replace(/[\s\-_/]/g,"")==="")
+    return {tipo:"idRede", valor:"SP-"+mSp[1].toUpperCase()};
+  if(t.charAt(0)==="{"){
+    try{
+      var j=JSON.parse(t);
+      var cand=j.clienteId||j.cliente||j.id||j.idRede;
+      if(cand) return extrairIdClienteQr(String(cand));
+    }catch(e){}
+    return null;
+  }
+  if(/^https?:\/\//i.test(t)){
+    try{
+      var u=new URL(t);
+      var params=["cliente","clienteId","id","c","idRede"];
+      for(var i=0;i<params.length;i++){
+        var v=u.searchParams.get(params[i]);
+        if(v){ var r=extrairIdClienteQr(v); if(r) return r; }
+      }
+      var partes=(u.pathname+" "+decodeURIComponent(u.hash||"")).split(/[^A-Za-z0-9_-]+/).filter(Boolean);
+      for(var k=partes.length-1;k>=0;k--){
+        if(/^(cliente|clientes|c)$/i.test(partes[k-1]||"")){
+          var r2=extrairIdClienteQr(partes[k]); if(r2) return r2;
+        }
+      }
+      if(mSp) return {tipo:"idRede", valor:"SP-"+mSp[1].toUpperCase()};
+    }catch(e){}
+    return null;
+  }
+  if(/^[A-Za-z0-9_-]{12,64}$/.test(t)) return {tipo:"doc", valor:t};
+  if(mSp) return {tipo:"idRede", valor:"SP-"+mSp[1].toUpperCase()};
+  return null;
+}
+function carregarJsQr(){
+  if(window.jsQR) return Promise.resolve(true);
+  if(jsQrPromise) return jsQrPromise;
+  jsQrPromise=new Promise(function(resolve){
+    var s=document.createElement("script");
+    var timer=setTimeout(function(){ resolve(!!window.jsQR); },6000);
+    s.src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js";
+    s.onload=function(){ clearTimeout(timer); resolve(!!window.jsQR); };
+    s.onerror=function(){ clearTimeout(timer); jsQrPromise=null; resolve(false); };
+    document.head.appendChild(s);
+  });
+  return jsQrPromise;
+}
+function qrStatus(msg,classe){
+  var el=document.getElementById("qrScannerStatus");
+  if(el){ el.textContent=msg; el.className="qr-scanner-status"+(classe?" "+classe:""); }
+}
+function qrErroCamera(e){
+  var nome=(e&&e.name)||"";
+  if(nome==="NotAllowedError"||nome==="SecurityError")
+    return "A câmera foi bloqueada. Toque no cadeado/ícone da barra do navegador, permita a câmera para este site e tente de novo — ou busque digitando nome, telefone ou CPF.";
+  if(nome==="NotFoundError"||nome==="OverconstrainedError")
+    return "Nenhuma câmera foi encontrada neste aparelho. Sem problema: busque digitando nome, telefone ou CPF.";
+  if(nome==="NotReadableError")
+    return "A câmera está ocupada por outro aplicativo. Feche o outro app e tente de novo — ou busque digitando.";
+  return "Não foi possível abrir a câmera agora. Você pode buscar digitando nome, telefone ou CPF.";
+}
+function abrirScannerQr(origem){
+  qrScan.origem=origem||"buscar";
+  qrScan.focoAnterior=document.activeElement;
+  var root=document.getElementById("qrScannerRoot");
+  root.innerHTML='<div class="qr-scanner" id="qrScanner" role="dialog" aria-modal="true" aria-label="Escanear QR do cliente">'
+    +'<div class="qr-scanner-head"><div><h3>Escanear QR do cliente</h3>'
+    +'<p>Aponte para o QR da carteira do cliente no Shopping de Pontos.</p></div>'
+    +'<button class="qr-scanner-close" type="button" aria-label="Fechar o leitor" onclick="fecharScannerQr()">✕</button></div>'
+    +'<div class="qr-video-wrap"><video id="qrVideo" playsinline muted autoplay></video><div class="qr-frame"></div></div>'
+    +'<div class="qr-scanner-status" id="qrScannerStatus">Abrindo a câmera…</div>'
+    +'<div class="qr-scanner-actions">'
+    +'<button class="btn ghost hidden" type="button" id="qrTrocarBtn" onclick="trocarCameraQr()">Trocar de câmera</button>'
+    +'<button class="btn ghost" type="button" onclick="fecharScannerQr(true)">Buscar digitando</button>'
+    +'<button class="btn" type="button" onclick="fecharScannerQr()">Cancelar</button>'
+    +'</div></div>';
+  document.body.style.overflow="hidden";
+  if(!window.isSecureContext){
+    qrStatus("A câmera só funciona em endereço seguro (HTTPS). Abra o Portal pelo link oficial e tente de novo — ou busque digitando.","warn");
+    return;
+  }
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    qrStatus("Este navegador não dá acesso à câmera. Sem problema: busque digitando nome, telefone ou CPF.","warn");
+    return;
+  }
+  qrScan.ativo=true; qrScan.buscando=false; qrScan.ultimoInvalido="";
+  iniciarCameraQr(null);
+}
+async function iniciarCameraQr(deviceId){
+  pararTrilhasQr();
+  var constraints={audio:false,video:deviceId
+    ? {deviceId:{exact:deviceId}}
+    : {facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}};
+  try{
+    var stream=await navigator.mediaDevices.getUserMedia(constraints);
+    if(!qrScan.ativo){ stream.getTracks().forEach(function(t){t.stop();}); return; }
+    qrScan.stream=stream;
+    var video=document.getElementById("qrVideo");
+    if(!video){ pararTrilhasQr(); return; }
+    video.srcObject=stream;
+    try{ await video.play(); }catch(e){}
+    qrStatus("Aponte para o QR da carteira do cliente.");
+    listarCamerasQr(stream);
+    prepararDetectorQr();
+    agendarLeituraQr();
+  }catch(e){
+    qrStatus(qrErroCamera(e),"warn");
+  }
+}
+async function listarCamerasQr(stream){
+  try{
+    var devs=await navigator.mediaDevices.enumerateDevices();
+    qrScan.devices=devs.filter(function(d){ return d.kind==="videoinput"; });
+    var atual=stream.getVideoTracks()[0];
+    var settings=atual&&atual.getSettings?atual.getSettings():{};
+    qrScan.deviceIdx=qrScan.devices.findIndex(function(d){ return d.deviceId===settings.deviceId; });
+    var btn=document.getElementById("qrTrocarBtn");
+    if(btn) btn.classList.toggle("hidden", qrScan.devices.length<2);
+  }catch(e){}
+}
+function trocarCameraQr(){
+  if(qrScan.devices.length<2) return;
+  qrScan.deviceIdx=(qrScan.deviceIdx+1)%qrScan.devices.length;
+  qrStatus("Trocando de câmera…");
+  iniciarCameraQr(qrScan.devices[qrScan.deviceIdx].deviceId);
+}
+function prepararDetectorQr(){
+  qrScan.detector=null;
+  if("BarcodeDetector" in window){
+    try{ qrScan.detector=new window.BarcodeDetector({formats:["qr_code"]}); }
+    catch(e){ qrScan.detector=null; }
+  }
+  if(!qrScan.detector) carregarJsQr();
+  if(!qrScan.canvas){ qrScan.canvas=document.createElement("canvas"); qrScan.ctx=qrScan.canvas.getContext("2d",{willReadFrequently:true}); }
+}
+function agendarLeituraQr(){
+  cancelAnimationFrame(qrScan.raf); clearTimeout(qrScan.timer);
+  qrScan.timer=setTimeout(function(){
+    qrScan.raf=requestAnimationFrame(lerQuadroQr);
+  },110);
+}
+async function lerQuadroQr(){
+  if(!qrScan.ativo || qrScan.buscando) return;
+  var video=document.getElementById("qrVideo");
+  if(!video || video.readyState<2 || !video.videoWidth){ agendarLeituraQr(); return; }
+  var texto="";
+  try{
+    if(qrScan.detector){
+      var codigos=await qrScan.detector.detect(video);
+      if(codigos&&codigos.length) texto=codigos[0].rawValue||"";
+    }else if(window.jsQR){
+      var escala=Math.min(1,640/video.videoWidth);
+      var w=Math.round(video.videoWidth*escala), h=Math.round(video.videoHeight*escala);
+      qrScan.canvas.width=w; qrScan.canvas.height=h;
+      qrScan.ctx.drawImage(video,0,0,w,h);
+      var img=qrScan.ctx.getImageData(0,0,w,h);
+      var achado=window.jsQR(img.data,w,h,{inversionAttempts:"attemptBoth"});
+      if(achado) texto=achado.data||"";
+    }
+  }catch(e){ /* quadro ilegível: tenta o próximo */ }
+  if(!qrScan.ativo) return;
+  if(texto){ aoLerQr(texto); return; }
+  agendarLeituraQr();
+}
+function aoLerQr(texto){
+  var info=extrairIdClienteQr(texto);
+  if(!info){
+    var agora=Date.now();
+    if(texto!==qrScan.ultimoInvalido || agora-qrScan.ultimoInvalidoEm>2500){
+      qrScan.ultimoInvalido=texto; qrScan.ultimoInvalidoEm=agora;
+      qrStatus("Esse QR não é da carteira do cliente. Aponte para o QR do Shopping de Pontos — ou feche e busque digitando.","warn");
+      if(navigator.vibrate) navigator.vibrate([40,40,40]);
+    }
+    agendarLeituraQr();
+    return;
+  }
+  qrScan.buscando=true;
+  var box=document.getElementById("qrScanner");
+  if(box) box.classList.add("ok");
+  qrStatus("QR lido! Buscando o cliente…","ok");
+  if(navigator.vibrate) navigator.vibrate(90);
+  try{
+    var AC=window.AudioContext||window.webkitAudioContext;
+    if(AC){ var ctx=new AC(), osc=ctx.createOscillator(), g=ctx.createGain();
+      osc.frequency.value=1180; g.gain.value=.06;
+      osc.connect(g); g.connect(ctx.destination); osc.start(); osc.stop(ctx.currentTime+.14); }
+  }catch(e){}
+  pararTrilhasQr();
+  setTimeout(function(){
+    var origem=qrScan.origem;
+    fecharScannerQr();
+    buscarClientePorQr(info,origem);
+  },380);
+}
+async function buscarClientePorQr(info,origem){
+  try{
+    var achado=null;
+    if(info.tipo==="doc"){
+      var snap=await getDoc(doc(db,"clientes",info.valor));
+      if(snap.exists()) achado=mapCliente(snap.id,snap.data());
+    }
+    if(!achado){
+      var codigo=info.tipo==="idRede"?info.valor:("SP-"+info.valor.slice(0,6).toUpperCase());
+      var qs=await getDocs(query(collection(db,"clientes"),where("idRede","==",codigo),limit(1)));
+      if(!qs.empty) achado=mapCliente(qs.docs[0].id,qs.docs[0].data());
+    }
+    if(!achado){
+      busca.qrNaoEncontrado=true; busca.results=[]; busca.searched=false;
+      busca.error=""; busca.selectedId=null;
+      if(currentView!=="buscar"){ currentView="buscar"; renderPortal(); }
+      else refreshBuscaResultados();
+      var fw=document.getElementById("fichaWrap"); if(fw) fw.innerHTML="";
+      toast("QR lido, mas esse cliente não foi encontrado na rede.");
+      return;
+    }
+    var c=upsertClient(achado);
+    busca.qrNaoEncontrado=false;
+    if(origem==="caixa"){
+      goCaixaCliente(c.id,false);
+      return;
+    }
+    busca.query=c.idRede||""; busca.results=[c]; busca.searched=true; busca.error="";
+    if(currentView!=="buscar"){ currentView="buscar"; renderPortal(); }
+    else { var inp=document.getElementById("buscaInput"); if(inp) inp.value=busca.query; refreshBuscaResultados(); }
+    selectBuscaClient(c.id);
+    toast("Cliente encontrado pelo QR: "+c.name+" — saldo de "+money(c.balance)+" em pontos.");
+  }catch(e){
+    busca.qrNaoEncontrado=false; busca.error=traduzErro(e); busca.results=[]; busca.searched=true;
+    if(currentView!=="buscar"){ currentView="buscar"; renderPortal(); }
+    else refreshBuscaResultados();
+  }
+}
+function pararTrilhasQr(){
+  if(qrScan.stream){
+    qrScan.stream.getTracks().forEach(function(t){ try{t.stop();}catch(e){} });
+    qrScan.stream=null;
+  }
+  var video=document.getElementById("qrVideo");
+  if(video) video.srcObject=null;
+}
+function fecharScannerQr(focarBusca){
+  var estavaAberto=!!document.getElementById("qrScanner");
+  qrScan.ativo=false; qrScan.buscando=false;
+  cancelAnimationFrame(qrScan.raf); clearTimeout(qrScan.timer);
+  pararTrilhasQr();
+  var root=document.getElementById("qrScannerRoot");
+  if(root) root.innerHTML="";
+  if(estavaAberto) document.body.style.overflow="";
+  if(focarBusca){
+    var inp=document.getElementById("buscaInput")||document.getElementById("caixaSearch");
+    if(inp){ inp.focus(); inp.scrollIntoView({behavior:"smooth",block:"center"}); }
+  }else if(estavaAberto && qrScan.focoAnterior && qrScan.focoAnterior.focus){
+    try{ qrScan.focoAnterior.focus(); }catch(e){}
+  }
+}
+document.addEventListener("keydown",function(ev){
+  if(ev.key==="Escape" && document.getElementById("qrScanner")) fecharScannerQr();
+});
+document.addEventListener("visibilitychange",function(){
+  if(document.hidden) fecharScannerQr();
+});
+
 /* funções usadas nos onclick do HTML */
 Object.assign(window, {
   doLogin, doSignup, doCompleteStore, sendReset, showLogin, showForgot, showSignup,
@@ -3358,7 +3677,7 @@ Object.assign(window, {
   updVariacao, addVariacao, removeVariacao, updAdicional, addAdicional, removeAdicional, onTipoItemChange,
   askDeleteItem, deleteItem, handleItemUpload, removeItemImg, saveItem, closeModal,
   saveRules, checkCpf, linkClient, registerClient, onBuscaInput, selectBuscaClient,
-  vincularDaBusca, goCaixaCliente, goCadastrarNovo, pickClient, pickItem, pickVariacao, toggleAdicionalCaixa, confirmSale,
+  vincularDaBusca, goCaixaCliente, goCadastrarNovo, abrirScannerQr, fecharScannerQr, trocarCameraQr, extrairIdClienteQr, buscarClientePorQr, pickClient, pickItem, pickVariacao, toggleAdicionalCaixa, confirmSale,
   refreshCaixa, refreshClientList, renderPortal,
   copiarLinkShopping, atualizarSharePhone, salvarLinkShopping,
   imprimirCartazShopping, baixarCartazShopping
